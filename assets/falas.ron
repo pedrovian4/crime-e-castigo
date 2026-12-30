@@ -411,6 +411,11 @@
         "Quer que chame alguém? O senhor está branco.",
         "Levante, homem. Isso é lugar de se abaixar?",
     ],
+    agarrado: [
+        "Me larga!",
+        "Tire as mãos de mim!",
+        "Solta! Está louco?",
+    ],
     aviso_guarda: [
         "O guarda andou perguntando por um estudante magro, de chapéu furado. Tome cuidado, moço.",
         "Ontem um homem da delegacia quis saber quem o senhor era. Eu disse que não conhecia.",

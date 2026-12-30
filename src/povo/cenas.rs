@@ -184,7 +184,7 @@ fn soltar(p: &mut Pessoa, antes: &Antes, agora: f32) {
     (p.base, p.casa, p.foco, p.em_cena) = (antes.base, antes.casa, antes.foco, None);
     match p.estado {
         // Quem está reagindo termina logo e volta sozinho (`multidao::contato`).
-        Estado::Atendendo | Estado::Advertindo => (p.ate, p.depois) = (p.ate.min(agora + 0.3), p.repouso()),
+        Estado::Atendendo | Estado::Advertindo | Estado::Brigando => (p.ate, p.depois) = (p.ate.min(agora + 0.3), p.repouso()),
         Estado::Fugindo => (p.ate, p.depois) = (p.ate.min(agora + 2.0), p.repouso()),
         Estado::Cambaleando => p.depois = p.repouso(),
         _ => p.estado = p.repouso(),

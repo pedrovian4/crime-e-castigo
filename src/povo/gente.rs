@@ -21,6 +21,8 @@ pub enum Tipo {
 }
 
 impl Tipo {
+    pub const TODOS: [Tipo; 8] = [Tipo::Operario, Tipo::Mercador, Tipo::Estudante, Tipo::Guarda, Tipo::Mulher, Tipo::Senhora, Tipo::Velho, Tipo::Menino];
+
     /// A velocidade em que essa gente anda sem pensar, em m/s. Sai do comprimento da perna
     /// (`0,43 * sqrt(9,81 * perna)`): quem tem perna curta anda mais devagar em vez de dar
     /// mais passos. A saia longa encurta a passada, e o velho mal levanta o pé.

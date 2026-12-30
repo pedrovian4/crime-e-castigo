@@ -183,6 +183,9 @@ pub struct Jogador {
     pub pulou: Option<f32>,
     /// Quanto a câmera ainda afunda do último pouso, em metros.
     afunda: f32,
+    /// Derrubado numa briga: no chão até levantar. E o quanto o corpo já desceu, de 0 a 1.
+    pub derrubado: bool,
+    pub caido: f32,
 }
 
 impl Jogador {
@@ -211,13 +214,20 @@ impl Jogador {
     /// Onde os olhos ficam em relação à altura de quem está de pé na rua: os pés sobem no
     /// meio-fio e no pulo, o corpo desce agachado, o joelho cede antes de saltar e ao pousar.
     pub fn erguido(&self) -> f32 {
-        self.vertical.alto - altura::DESCE_AGACHADO * self.encolhido() - 0.04 * self.vertical.dobra() - self.afunda
+        let caido = self.caido * self.caido * (3.0 - 2.0 * self.caido);
+        self.vertical.alto - altura::DESCE_AGACHADO * self.encolhido() * (1.0 - caido) - 0.04 * self.vertical.dobra() - self.afunda - 1.32 * caido
+    }
+
+    /// Sem fôlego: o que faz, faz mais fraco.
+    pub fn ofegante(&self) -> bool {
+        self.ofegante
     }
 
     /// De pé, com os pés na rua: é como chega quem viaja, quem vai de coche, quem acorda.
     pub fn aprumar(&mut self) {
         self.vertical.pousar(0.0);
         (self.agachado, self.agacha, self.agachado_ha, self.passando, self.afunda) = (false, 0.0, 0.0, None, 0.0);
+        (self.derrubado, self.caido) = (false, 0.0);
     }
 
     /// A inclinação de fato do olhar: com o casaco aberto, ele desce para os bolsos.
@@ -438,7 +448,7 @@ fn mover(
     }
 
     // Agachar e levantar. Correr levanta; agachado anda-se devagar.
-    if intencao.agachar && !jogador.vertical.no_ar {
+    if intencao.agachar && !jogador.vertical.no_ar && jogador.caido == 0.0 {
         jogador.agachado = !jogador.agachado;
     }
     if intencao.correr && intencao.mover != Vec2::ZERO {
@@ -452,7 +462,9 @@ fn mover(
     if let Some(dela) = jogador.acompanha.take() {
         maxima += (dela.min(maxima) - maxima) * 0.8;
     }
-    let anda = if jogador.preso { Vec2::ZERO } else { intencao.mover };
+    // No chão: cai em quatro décimos, levanta em um segundo.
+    jogador.caido = (jogador.caido + if jogador.derrubado { dt / 0.4 } else { -dt / 1.0 }).clamp(0.0, 1.0);
+    let anda = if jogador.preso || jogador.caido > 0.0 { Vec2::ZERO } else { intencao.mover };
     // Bêbado, o rumo escorrega uns graus para um lado e para o outro, devagar.
     let deriva = Vec2::from_angle(0.105 * (tempo.elapsed_secs() * 0.7).sin() * (vida.embriaguez / 60.0).min(1.0));
     let alvo = deriva.rotate(frente * anda.y + direita * anda.x) * maxima;
@@ -463,7 +475,7 @@ fn mover(
 
     // Espaço: com alguma coisa baixa à frente, passa por cima dela; senão, pula.
     let antes = jogador.em;
-    let pode = !jogador.preso && !jogador.ofegante && jogador.folego > 0.08;
+    let pode = !jogador.preso && !jogador.ofegante && jogador.folego > 0.08 && jogador.caido == 0.0;
     let mut pular = intencao.pular && pode;
     if pular && !jogador.vertical.no_ar {
         // Para onde anda, ou para onde olha se está parado.
@@ -565,7 +577,8 @@ fn mover(
     let pende = -0.0055 * jogador.carga.min(2.0);
     // A cabeça cheia respira com o coração: três décimos de grau, que só se nota parado.
     let respira = 0.0052 * crate::jogo::paranoia::nivel(vida.consciencia) * (t * 5.0).sin() * opcoes.consciencia();
-    jogador.rolo = (t * 1.1).sin() * 0.06 * (vida.embriaguez / 60.0).min(1.0) * opcoes.tremor.max(0.3) + tremor + pende + respira;
+    // Caído, a cabeça deita de lado no chão.
+    jogador.rolo = (t * 1.1).sin() * 0.06 * (vida.embriaguez / 60.0).min(1.0) * opcoes.tremor.max(0.3) + tremor + pende + respira + 0.75 * jogador.caido * jogador.caido;
 
     *transform = jogador.de_pe();
 }

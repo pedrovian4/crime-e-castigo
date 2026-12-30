@@ -6,6 +6,7 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
+    jogo::briga::Briga,
     jogo::furto::MaoAlheia,
     interface::carta::Carta,
     interface::entrada::{Acao, Intencao, LerEntrada, Navegacao, menu_escrito},
@@ -18,7 +19,7 @@ use crate::{
     povo::memoria::{Atitude, Boatos, Contos, Feito, Lembranca},
     povo::multidao::{Estado, MERCADORIAS, Pessoa},
     atmosfera::luz::Relogio,
-    jogo::vida::{ALTURA_DA_BOCA, Dicas, dinheiro, Empurrao, Fala, Fase, Fim, Flagrante, Som, Vida, Voz},
+    jogo::vida::{ALTURA_DA_BOCA, Dicas, dinheiro, Fala, Fase, Fim, Flagrante, Som, Vida, Voz},
 };
 
 /// Como o jogador aparece nas legendas.
@@ -113,7 +114,6 @@ struct Recados<'w> {
     sons: MessageWriter<'w, Som>,
     falar: MessageWriter<'w, Fala>,
     flagrantes: MessageWriter<'w, Flagrante>,
-    empurroes: MessageWriter<'w, Empurrao>,
     notas: MessageWriter<'w, crate::diario::Nota>,
     impactos: MessageWriter<'w, crate::jogo::impacto::Impacto>,
     lembrancas: MessageWriter<'w, Lembranca>,
@@ -184,12 +184,13 @@ fn conduzir(
     mut vida: ResMut<Vida>,
     mut maos: ResMut<Maos>,
     mut conversa: ResMut<Conversa>,
+    mut briga: ResMut<Briga>,
     jogador: Single<&Transform, With<Jogador>>,
     mut gente: Query<(&mut Pessoa, &Transform), Without<Jogador>>,
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, empurroes, lembrancas, .. } = &mut recados;
+    let Recados { sons, falar, flagrantes, lembrancas, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(1865));
     let conversa = &mut *conversa;
@@ -208,7 +209,7 @@ fn conduzir(
         return;
     };
     let pos = t.translation.xz();
-    if fim.0.is_some() || p.recolhido || pos.distance(aqui) > DISTANCIA || matches!(p.estado, Estado::Cambaleando | Estado::Fugindo | Estado::Advertindo) {
+    if fim.0.is_some() || p.recolhido || pos.distance(aqui) > DISTANCIA || matches!(p.estado, Estado::Cambaleando | Estado::Fugindo | Estado::Advertindo | Estado::Brigando) {
         conversa.fechar();
         return;
     }
@@ -409,8 +410,9 @@ fn conduzir(
             let espera = trocar(conversa, &mut p, insulto, revide);
             lembrancas.write(Lembranca { quem: com, feito: Feito::Provocou });
             match p.tipo {
+                // O operário não leva desaforo: parte para cima (`briga.rs`).
                 Tipo::Operario => {
-                    empurroes.write(Empurrao((aqui - pos).normalize_or_zero() * 6.0));
+                    briga.ofender(com);
                     sons.write(Som::em("grito_h", cabeca, 1.0));
                 }
                 Tipo::Guarda => {
@@ -425,7 +427,7 @@ fn conduzir(
                     flagrantes.write(Flagrante { em: aqui, gravidade: 8.0 });
                 }
                 Tipo::Velho => vida.pesar(-2.0),
-                Tipo::Estudante => {}
+                Tipo::Estudante => briga.ofender(com),
             }
             conversa.fechar();
         }
@@ -452,6 +454,7 @@ fn abordar(
     jogador: Single<&Transform, With<Jogador>>,
     mut gente: Query<(Entity, &mut Pessoa, &Transform), Without<Jogador>>,
     mut mao: ResMut<MaoAlheia>,
+    (mut briga, mut historia): (ResMut<Briga>, ResMut<Historia>),
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
@@ -465,7 +468,21 @@ fn abordar(
     if let Some((alvo, _)) = conversa.tranco.filter(|&(_, quando)| agora >= quando) {
         conversa.tranco = None;
         if let Ok((_, mut p, t)) = gente.get_mut(alvo) {
-            if t.translation.xz().distance(aqui) < 2.0 && p.estado != Estado::Cambaleando {
+            let perto = t.translation.xz().distance(aqui) < 2.0 && p.estado != Estado::Cambaleando;
+            if perto && !crate::jogo::briga::mao_desce(p.tipo) {
+                // Contra criança a mão não desce: as mãos chegam e param.
+                maos.parar();
+                historia.pensamentos.push_back("Não.".into());
+            } else if perto && intencao.segurando(Acao::Empurrar) && t.translation.xz().distance(aqui) < 1.15 {
+                // Quem segura o botão não empurra: agarra pelo casaco.
+                briga.agarra = Some(alvo);
+                p.calado = agora + 1.5;
+                sons.write(Som::aqui("pano", 0.6));
+                falar.write(p.diz(t.translation, Falas::uma(&falas.agarrado, sorte)));
+                lembrancas.write(Lembranca { quem: alvo, feito: Feito::Empurrou });
+                flagrantes.write(Flagrante { em: aqui, gravidade: 6.0 });
+            } else if perto {
+                briga.ofender(alvo);
                 p.calado = agora + 2.0;
                 p.derrubar(frente * 3.8, agora, 0.9, aqui);
                 lembrancas.write(Lembranca { quem: alvo, feito: Feito::Empurrou });
@@ -492,7 +509,7 @@ fn abordar(
             }
         }
     }
-    if fim.0.is_some() || conversa.aberta() || maos.ocupadas(agora) || mao.ocupada() {
+    if fim.0.is_some() || conversa.aberta() || maos.ocupadas(agora) || mao.ocupada() || briga.agarra.is_some() || briga.caido() {
         return;
     }
     // Quem está ao alcance dos braços.
@@ -510,7 +527,7 @@ fn abordar(
         intencao.empurrar = false;
         maos.gesticular(Gesto::Empurrar, agora);
         notas.write(crate::diario::Nota::Agiu("empurrou"));
-        conversa.tranco = Some((alvo, agora + 0.17));
+        conversa.tranco = Some((alvo, agora + crate::jogo::briga::Golpe::Empurrao.tempos().preparo));
         return;
     }
     // De costas, distraído, de bolso ao alcance.

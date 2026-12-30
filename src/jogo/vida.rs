@@ -152,6 +152,8 @@ pub struct Vida {
     pub furtos: u32,
     /// Os lugares aonde já se chegou a pé: para eles existe o "ir até lá".
     pub conhecidos: Vec<String>,
+    /// Derrubou alguém a machado na rua: a polícia não esquece mais, e a vida caminha para a prisão.
+    pub sem_volta: bool,
 }
 
 impl Default for Vida {
@@ -182,6 +184,7 @@ impl Default for Vida {
             vida_numero: 1,
             furtos: 0,
             conhecidos: vec!["stoliarny".into()],
+            sem_volta: false,
         }
     }
 }
@@ -254,7 +257,8 @@ impl Vida {
         self.sono = if self.dormiu > 0.0 { 0.0 } else { (self.sono + 3.2 * acordado).min(100.0) };
         self.dormiu = 0.0;
         self.embriaguez = (self.embriaguez - 22.0 * horas).max(0.0);
-        self.calor = (self.calor - 3.0 * horas).max(0.0);
+        // Depois do ferro na rua nada apaga: a atenção só cresce.
+        self.calor = if self.sem_volta { (self.calor.max(60.0) + 8.0 * horas).min(100.0) } else { (self.calor - 3.0 * horas).max(0.0) };
         let mut peso = 0.0;
         if self.fome > 80.0 {
             peso += 1.2;

@@ -2,6 +2,7 @@
 
 pub mod altura;
 pub mod atalho;
+pub mod briga;
 pub mod casaco;
 pub mod coisas;
 pub mod conversa;

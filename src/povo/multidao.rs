@@ -29,7 +29,7 @@ use crate::{
     mundo::mapa::{ALTO, Colisao, Mapa, Sorte},
     mundo::marcos::Postos,
     jogo::conversa::Conversa,
-    jogo::vida::{Dicas, Empurrao, Fala, Fase, Fim, Flagrante, Som, Susto, Vida, Voz},
+    jogo::vida::{Dicas, Fala, Fase, Fim, Flagrante, Som, Susto, Vida, Voz},
 };
 
 pub const PERTO: f32 = 110.0;
@@ -57,6 +57,8 @@ pub(crate) enum Estado {
     Fugindo,
     /// Guarda a caminho do jogador para repreendê-lo.
     Advertindo,
+    /// Vai para cima do jogador, de punho fechado (`briga.rs`).
+    Brigando,
 }
 
 #[derive(Component)]
@@ -155,6 +157,9 @@ pub struct Pessoa {
     pub em_cena: Option<u32>,
     /// O vento que a roupa sente, atrasado como o pano, e o número que o shader lê (`pele.rs`).
     pub(crate) pano: Vec2,
+    /// Até quando fica no chão sem se levantar (infinito: não levanta), e o quanto já desceu (0 a 1).
+    pub(crate) tombado: f32,
+    pub(crate) chao: f32,
     pub(crate) marca: u32,
 }
 
@@ -265,6 +270,8 @@ impl Pessoa {
             saudou: -60.0,
             em_cena: None,
             pano: Vec2::ZERO,
+            tombado: 0.0,
+            chao: 0.0,
             marca: 0,
         }
     }
@@ -310,9 +317,10 @@ impl Pessoa {
     }
 
     pub fn postura(&self) -> Postura {
-        let parado = matches!(self.estado, Estado::Roda | Estado::Posto | Estado::Atendendo | Estado::Advertindo);
+        let parado = matches!(self.estado, Estado::Roda | Estado::Posto | Estado::Atendendo | Estado::Advertindo | Estado::Brigando);
         let cara = match self.estado {
             Estado::Fugindo => Cara { medo: 1.0, ..default() },
+            Estado::Brigando => Cara { raiva: 1.0, ..default() },
             Estado::Cambaleando => Cara { medo: 0.6, raiva: 0.3, ..default() },
             Estado::Advertindo => Cara { raiva: 0.8, ..default() },
             // Quem vende sorri a quem compra.
@@ -328,7 +336,7 @@ impl Pessoa {
                 _ => Cara::default(),
             },
         };
-        let comigo = matches!(self.estado, Estado::Atendendo | Estado::Advertindo);
+        let comigo = matches!(self.estado, Estado::Atendendo | Estado::Advertindo | Estado::Brigando);
         Postura { tonto: self.estado == Estado::Cambaleando, parado, comigo, cara, semente: self.semente }
     }
 
@@ -724,6 +732,11 @@ fn mover(
                 None => olhar = Some(alvo_do_guarda - aqui),
             },
             Estado::Fugindo => novo = colisao.resolver(aqui + (aqui - p.foco).normalize_or(Vec2::X) * 4.6 * dt, RAIO),
+            // Quem briga chega a um braço e fica de frente.
+            Estado::Brigando => match ir(alvo_do_guarda, 2.5, 0.84) {
+                Some(passo) => novo = colisao.resolver(passo, RAIO),
+                None => olhar = Some(alvo_do_guarda - aqui),
+            },
             Estado::Cambaleando => {
                 novo = colisao.resolver(aqui + p.impulso * dt, RAIO);
                 p.impulso *= (-5.0 * dt).exp();
@@ -732,6 +745,9 @@ fn mover(
             Estado::Posto if agora >= p.distraido && p.vitrine != Vec2::ZERO => olhar = Some(olhar_do_feirante(p.vitrine, agora, p.semente)),
             Estado::Roda | Estado::Posto | Estado::Atendendo => olhar = Some(p.foco - aqui),
         }
+        // No chão: desce em três décimos, levanta em um segundo e pouco.
+        let no_chao = p.estado == Estado::Cambaleando && p.tombado > agora;
+        p.chao = (p.chao + if no_chao { dt / 0.32 } else { -dt / 1.2 }).clamp(0.0, 1.0);
         let andou = novo.distance(aqui);
         p.passo += (andou / dt - p.passo) * (10.0 * dt).min(1.0);
         p.fase += andou * 4.2;
@@ -763,7 +779,8 @@ fn mover(
             // Quem anda vira o corpo com limite: mais depressa parado do que em marcha.
             transform.rotation = Quat::from_rotation_y(rumo);
         } else if let Some(rumo) = rumo.filter(|r| r.length_squared() > 1e-8) {
-            let tombo = if p.estado == Estado::Cambaleando { 0.35 * (p.impulso.length() / 3.4).min(1.0) } else { 0.0 };
+            // Quem foi ao chão deita de costas, para longe de quem bateu.
+            let tombo = if p.estado == Estado::Cambaleando { 0.35 * (p.impulso.length() / 3.4).min(1.0) } else { 0.0 } + 1.32 * p.chao;
             let giro = Quat::from_rotation_y(f32::atan2(-rumo.x, -rumo.y)) * Quat::from_rotation_x(-tombo);
             transform.rotation = transform.rotation.slerp(giro, (9.0 * dt).min(1.0));
         }
@@ -1132,7 +1149,6 @@ pub(crate) fn contato(
     mut falar: MessageWriter<Fala>,
     mut sons: MessageWriter<Som>,
     mut impactos: MessageWriter<crate::jogo::impacto::Impacto>,
-    mut empurroes: MessageWriter<Empurrao>,
     mut conversa: ResMut<Conversa>,
     mut sorte: Local<Option<Sorte>>,
     mut perdao: Local<crate::interface::entrada::Perdao>,
@@ -1157,18 +1173,12 @@ pub(crate) fn contato(
         }
         let pos = t.translation.xz();
         let d2 = pos.distance_squared(aqui);
-        if matches!(p.estado, Estado::Atendendo | Estado::Cambaleando | Estado::Fugindo) && agora >= p.ate {
-            let era = p.estado;
+        // Quem se apruma segue para o que vinha depois: fugir, brigar (`briga.rs`), voltar à vida.
+        if matches!(p.estado, Estado::Atendendo | Estado::Cambaleando | Estado::Fugindo | Estado::Brigando) && agora >= p.ate {
             p.estado = p.depois;
             p.depois = p.repouso();
-            if p.estado == Estado::Fugindo {
+            if matches!(p.estado, Estado::Fugindo | Estado::Brigando) {
                 (p.ate, p.foco) = (agora + 4.0, aqui);
-            }
-            // O operário não leva desaforo: devolve o empurrão.
-            if era == Estado::Cambaleando && p.tipo == Tipo::Operario && d2 < 9.0 {
-                empurroes.write(Empurrao((aqui - pos).normalize_or_zero() * 6.0));
-                sons.write(Som::em("grito_h", t.translation, 1.0));
-                p.reagir(Estado::Atendendo, agora + 2.5, aqui);
             }
         }
         if d2 > 900.0 {
@@ -1251,7 +1261,8 @@ pub(crate) fn contato(
     // Quem estava de frente há um instante ainda ouve o chamado.
     let Some(entidade) = perdao.alvo(agora, interlocutor.map(|(_, entidade)| entidade)) else { return };
     let Ok((_, mut p, t)) = gente.get_mut(entidade) else { return };
-    if dicas.e.is_some() || conversa.aberta() {
+    // No chão não se puxa conversa.
+    if dicas.e.is_some() || conversa.aberta() || jogador.derrubado {
         return;
     }
     dicas.e = Some(format!("Falar com {}", p.tipo.com_artigo()));
@@ -1687,7 +1698,7 @@ fn animar(
                 abertura = 0.9;
                 inclina = 0.18;
             }
-            Estado::Roda | Estado::Posto | Estado::Atendendo | Estado::Advertindo => {
+            Estado::Roda | Estado::Posto | Estado::Atendendo | Estado::Advertindo | Estado::Brigando => {
                 // Parado, o peso passa devagar de uma perna para a outra.
                 let calmo = (agora * 0.9 + p.semente).sin();
                 bracos = [calmo * 0.05, -calmo * 0.05];

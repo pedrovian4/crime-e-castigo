@@ -12,6 +12,7 @@ use bevy::{camera::visibility::VisibilityRange, ecs::system::SystemParam, light:
 use crate::{
     mundo::cidade::Materiais,
     interface::entrada::{Acao, Intencao, Perdao},
+    jogo::briga::{Briga, Golpe},
     jogo::casaco::{Lugar, Marcas, Peca},
     jogo::conversa::Conversa,
     jogo::furto::ve,
@@ -69,8 +70,6 @@ struct Soltas {
     lance: Option<f32>,
     /// Instante em que a comida acaba.
     comendo: Option<f32>,
-    /// Instante em que o golpe chega.
-    golpe: Option<f32>,
     /// A mão a caminho de um lugar do casaco: quando chega, o que vai fazer e onde.
     bolso: Option<(f32, Pedido, Lugar)>,
 }
@@ -424,10 +423,9 @@ fn colher(
 fn manejar(
     mut commands: Commands,
     tempo: Res<Time>,
-    (fim, conversa): (Res<Fim>, Res<Conversa>),
+    (fim, conversa, mut briga): (Res<Fim>, Res<Conversa>, ResMut<Briga>),
     itens: Res<Itens>,
     materiais: Res<Materiais>,
-    falas: Res<Falas>,
     intencao: Res<Intencao>,
     mut dicas: ResMut<Dicas>,
     mut vida: ResMut<Vida>,
@@ -435,18 +433,16 @@ fn manejar(
     mut soltas: ResMut<Soltas>,
     mut historia: ResMut<Historia>,
     jogador: Single<(&Jogador, &Transform)>,
-    mut gente: Query<(&mut Pessoa, &Transform), Without<Jogador>>,
+    gente: Query<(&Pessoa, &Transform), Without<Jogador>>,
     mut recados: Recados,
-    mut sorte: Local<Option<Sorte>>,
 ) {
     if fim.0.is_some() {
         return;
     }
-    let Recados { sons, falar, flagrantes, sustos, notas, impactos, .. } = &mut recados;
+    let Recados { sons, notas, impactos, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let (jogador, olhos) = *jogador;
     let (olho, rumo) = (olhos.translation, *olhos.forward());
-    let sorte = sorte.get_or_insert_with(|| Sorte::nova(77));
 
     // O que estava marcado para acontecer.
     if soltas.lance.is_some_and(|quando| agora >= quando) {
@@ -502,32 +498,6 @@ fn manejar(
         por(&mut commands, &itens, &materiais, Coisa::parada(item), Vec3::new(pe.x, item.assento(), pe.y), agora);
         historia.pensamentos.push_back(format!("Não cabe mais nada. Larguei {}.", item.nome()));
     }
-    if soltas.golpe.is_some_and(|quando| agora >= quando) {
-        soltas.golpe = None;
-        let frente = rumo.xz().normalize_or(Vec2::NEG_Y);
-        let aqui = olho.xz();
-        let atingido = gente
-            .iter_mut()
-            .filter(|(p, _)| !p.recolhido)
-            .map(|(p, t)| (t.translation.xz() - aqui, p, t))
-            .filter(|(ate, ..)| ate.length() < 1.7 && ate.normalize_or_zero().dot(frente) > 0.6)
-            .min_by(|a, b| a.0.length().total_cmp(&b.0.length()));
-        sustos.write(Susto { em: olho, raio: 14.0 });
-        if atingido.is_some() {
-            // O ferro encontra alguma coisa: as mãos param um instante e o tranco sobe pelo cabo.
-            impactos.write(Impacto::novo(Contato::Pancada, Vec3::new(0.3, -0.4, -1.0), 1.0).com_pausa());
-        }
-        if let Some((_, mut p, t)) = atingido {
-            p.derrubar(frente * 4.2, agora, 1.6, aqui);
-            p.depois = Estado::Fugindo;
-            maos.marcas.sangue = true;
-            sons.write(Som::em(p.tipo.grito(), t.translation + Vec3::Y * 1.5, 1.4));
-            falar.write(p.diz(t.translation, Falas::uma(&falas.socorro, sorte)));
-            flagrantes.write(Flagrante { em: aqui, gravidade: 45.0 });
-            vida.pesar(-12.0);
-        }
-    }
-
     let pedido = maos.pedido.take();
     if maos.ocupadas(agora) || soltas.pegando.is_some() || soltas.bolso.is_some() {
         return;
@@ -594,9 +564,15 @@ fn manejar(
     };
 
     let botoes = (intencao.rotulo(Acao::Usar), intencao.rotulo(Acao::Atirar), intencao.rotulo(Acao::Guardar));
+    let (aqui, frente) = (olho.xz(), rumo.xz().normalize_or(Vec2::NEG_Y));
+    let alguem_a_um_braco = gente.iter().any(|(p, t)| {
+        let ate = t.translation.xz() - aqui;
+        !p.recolhido && ate.length() < 1.25 && ate.normalize_or_zero().dot(frente) > 0.6
+    });
     let uso = match item {
         _ if item.sustento().is_some() => "comer",
-        Item::Machado => "golpear",
+        Item::Machado => "segurar: golpear",
+        Item::Garrafa | Item::Pedra if alguem_a_um_braco => "bater",
         _ => "atirar",
     };
     dicas.mao = Some(if uso == "atirar" {
@@ -623,9 +599,11 @@ fn manejar(
         soltas.comendo = Some(agora + 1.05);
         sons.write(Som::aqui("mordida", 0.7));
     } else if intencao.usar && item == Item::Machado {
-        maos.gesticular(Gesto::Golpe, agora);
-        notas.write(crate::diario::Nota::Agiu("golpeou"));
-        soltas.golpe = Some(agora + 0.24);
+        // O golpe tem seus tempos e seu contato em `briga.rs`.
+        briga.pedir(Golpe::Machado);
+    } else if intencao.usar && matches!(item, Item::Garrafa | Item::Pedra) && alguem_a_um_braco {
+        // Com alguém a um braço, o que pesa na mão bate em vez de voar.
+        briga.pedir(Golpe::Objeto);
     } else if intencao.usar || intencao.atirar {
         maos.gesticular(Gesto::Atirar, agora);
         notas.write(crate::diario::Nota::Agiu("atirou"));

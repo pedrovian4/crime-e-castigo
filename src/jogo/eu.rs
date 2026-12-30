@@ -15,6 +15,7 @@ use crate::{
     povo::corpos::{CAMADA_DE_SOMBRA, Corpos, Junta, escrever_pose},
     povo::esqueleto::{Animo, MAX_ELOS, Mao, repouso},
     povo::multidao::Pessoa,
+    jogo::briga::Golpe,
     jogo::casaco::{Lugar, Marcas, Peca},
     jogo::jogador::{ALTURA_OLHOS, Jogador, MoverJogador, volta},
     jogo::vida::Vida,
@@ -277,8 +278,8 @@ pub enum Gesto {
     Atirar,
     /// A mão aberta estendida a alguém.
     Oferecer,
-    /// O que está na mão sobe e desce com força.
-    Golpe,
+    /// Um golpe com seus três tempos (`briga.rs`), e a mão que o dá (0 esquerda, 1 direita).
+    Bate(Golpe, usize),
     /// A mão vai a um lugar do casaco e volta.
     Bolso(Lugar),
 }
@@ -291,7 +292,7 @@ impl Gesto {
             Gesto::Comer => 1.3,
             Gesto::Atirar => 0.5,
             Gesto::Oferecer => 1.6,
-            Gesto::Golpe => 0.6,
+            Gesto::Bate(golpe, _) => golpe.dura(),
             Gesto::Bolso(lugar) => lugar.demora(),
         }
     }
@@ -321,6 +322,10 @@ pub struct Maos {
     pub bilhete: f32,
     /// A direita no bolso alheio: onde ele está, quanto ela entrou e quanto já chegou lá (0 a 1).
     pub furta: Option<(Vec3, f32, f32)>,
+    /// A guarda, de 0 a 1: os antebraços à frente do rosto.
+    pub guarda: f32,
+    /// As duas mãos seguram alguém pelo casaco.
+    pub agarra: bool,
 }
 
 /// O que os botões pedem com o casaco aberto.
@@ -340,9 +345,21 @@ impl Maos {
     pub fn fase(&self, agora: f32) -> Option<(Gesto, f32)> {
         let (gesto, inicio) = self.gesto?;
         // O que pesa demora mais a subir e a sair da mão.
-        let peso = if matches!(gesto, Gesto::Golpe | Gesto::Atirar) { 1.0 + 0.12 * self.segura.map_or(0.0, Item::massa) } else { 1.0 };
+        let peso = if gesto == Gesto::Atirar { 1.0 + 0.12 * self.segura.map_or(0.0, Item::massa) } else { 1.0 };
         let t = (agora - inicio) / (gesto.dura() * peso);
         (t < 1.0).then_some((gesto, t.max(0.0)))
+    }
+
+    /// Troca o gesto em curso por outro, sem voltar ao começo: o tapa que vira soco.
+    pub fn trocar_gesto(&mut self, gesto: Gesto) {
+        if let Some((atual, _)) = &mut self.gesto {
+            *atual = gesto;
+        }
+    }
+
+    /// Larga o gesto no meio: a mão volta sozinha.
+    pub fn parar(&mut self) {
+        self.gesto = None;
     }
 
     pub fn ocupadas(&self, agora: f32) -> bool {
@@ -709,7 +726,7 @@ fn viver(
     // Consciência baixa: as mãos tremem.
     let medo = ((30.0 - vida.consciencia) / 30.0).clamp(0.0, 1.0);
     // As mãos tremem de medo e de frio: roupa encharcada num dia frio não se esconde.
-    let tremor = Vec3::new((agora * 31.0).sin(), (agora * 37.0 + 1.0).sin(), (agora * 29.0 + 2.0).sin()) * 0.006 * (medo + 0.8 * sinais.tremor).min(1.4);
+    let tremor = Vec3::new((agora * 31.0).sin(), (agora * 37.0 + 1.0).sin(), (agora * 29.0 + 2.0).sin()) * 0.006 * (medo + 0.8 * sinais.tremor + 1.1 * sinais.abalo).min(1.4);
 
     // Parede em frente e gente a um braço: as mãos se recolhem ou se adiantam.
     let rumo_do_olhar = jogador.frente();
@@ -800,6 +817,22 @@ fn viver(
             }
         }
     }
+    // A guarda sobe os dois punhos à frente do rosto; quem agarra leva as duas mãos ao casaco do outro.
+    let mut rapido = [false; 2];
+    let guarda = amaciar(maos.guarda);
+    if guarda > 0.01 || maos.agarra {
+        for (s, lado) in [(0, -1.0), (1, 1.0)] {
+            let de = alvo[s].unwrap_or_else(|| esqueleto.punho(&pose, s));
+            if maos.agarra {
+                alvo[s] = Some(direto.ponto(lado * 0.13, -0.26, 0.50) + tremor * 2.0);
+                vira[s] = (direto.rumo(-lado * 0.2, 0.2, 1.0), direto.rumo(-lado, -0.2, 0.0));
+            } else {
+                alvo[s] = Some(de.lerp(direto.ponto(lado * 0.10, -0.09 + 0.02 * lado, 0.25), guarda));
+                vira[s] = (direto.rumo(-lado * 0.1, 1.0, 0.15), direto.rumo(-lado * 0.4, 0.0, -1.0));
+            }
+        }
+        (fecho, fecho_esquerdo) = (0.9, 0.9);
+    }
     if let Some((gesto, t)) = maos.fase(agora) {
         let descanso = alvo[1].unwrap_or_else(|| esqueleto.punho(&pose, 1));
         match gesto {
@@ -851,13 +884,37 @@ fn viver(
                 fecho = 0.25;
                 vira[1] = (direto.rumo(-0.2, 0.1, 1.0), direto.rumo(-0.15, 1.0, 0.0));
             }
-            Gesto::Golpe => {
-                let no_alto = direto.ponto(0.26, 0.16, 0.20);
-                let embaixo = direto.ponto(0.06, -0.30, 0.52);
-                let p = if t < 0.3 { descanso.lerp(no_alto, amaciar(t / 0.3)) } else { no_alto.lerp(embaixo, amaciar((t - 0.3) / 0.15)) };
-                alvo[1] = Some(p.lerp(descanso, amaciar((t - 0.7) / 0.3)));
-                let desce = amaciar((t - 0.3) / 0.15) * (1.0 - amaciar((t - 0.7) / 0.3));
-                vira[1] = (direto.rumo(-0.2, 0.9 - 1.3 * desce, 0.4 + 0.5 * desce), direto.rumo(-0.95, 0.1, -0.1));
+            Gesto::Bate(golpe, s) => {
+                // A mão segue a curva do golpe, a mesma que o teste de contato lê.
+                let (lado, segundos) = (if s == 1 { 1.0 } else { -1.0 }, t * golpe.dura());
+                let tempos = golpe.tempos();
+                let p = crate::jogo::briga::trajeto(golpe, segundos);
+                let de = alvo[s].unwrap_or_else(|| esqueleto.punho(&pose, s));
+                // Sai de onde a mão estava e volta para lá.
+                let entra = amaciar(segundos / (0.6 * tempos.preparo)) * (1.0 - amaciar((t - 0.85) / 0.15));
+                alvo[s] = Some(de.lerp(direto.ponto(lado * p.x, p.y, p.z), entra));
+                rapido[s] = true;
+                // O ombro vai atrás do braço: o peito gira para dentro do golpe.
+                let estende = ((segundos - tempos.preparo) / tempos.contato).clamp(0.0, 1.0) * (1.0 - amaciar((segundos - tempos.preparo - tempos.contato) / tempos.volta));
+                let recua = amaciar(segundos / tempos.preparo) * (1.0 - estende);
+                pose.peito = Quat::from_rotation_y(lado * (0.30 * estende - 0.18 * recua)) * pose.peito;
+                match golpe {
+                    Golpe::Tapa => {
+                        // Mão aberta, palma para dentro.
+                        vira[s] = (direto.rumo(-lado * 0.3, 0.45, 1.0), direto.rumo(-lado, 0.0, 0.3));
+                        if s == 1 { fecho = 0.1 } else { fecho_esquerdo = 0.1 }
+                    }
+                    Golpe::Soco | Golpe::Empurrao => {
+                        // Punho fechado, os nós dos dedos à frente.
+                        vira[s] = (direto.rumo(0.0, 0.1, 1.0), direto.rumo(0.0, -1.0, 0.0));
+                        if s == 1 { fecho = 1.0 } else { fecho_esquerdo = 1.0 }
+                    }
+                    Golpe::Objeto | Golpe::Machado => {
+                        // O que pesa sobe de pé e desce deitado.
+                        vira[1] = (direto.rumo(-0.2, 0.9 - 1.3 * estende, 0.4 + 0.5 * estende), direto.rumo(-0.95, 0.1, -0.1));
+                        fecho = aperto.max(0.8);
+                    }
+                }
             }
         }
     }
@@ -867,7 +924,8 @@ fn viver(
         if corpo.uso[s] < 0.01 {
             corpo.punho[s] = solto;
         }
-        let pressa = 1.0 - (-16.0 * dt).exp();
+        // O golpe não espera a mão amaciar o caminho.
+        let pressa = 1.0 - (-if rapido[s] { 70.0 } else { 16.0 } * dt).exp();
         corpo.punho[s] = corpo.punho[s].lerp(quer, pressa);
         let uso = corpo.uso[s] + (f32::from(alvo[s].is_some()) - corpo.uso[s]) * (1.0 - (-10.0 * dt).exp());
         corpo.uso[s] = uso;
@@ -975,13 +1033,16 @@ mod testes {
         let (maca, machado) = (atraso_da_mao(virando, Item::Maca.massa()).length(), atraso_da_mao(virando, Item::Machado.massa()).length());
         assert!((0.015..0.025).contains(&maca) && (0.06..0.075).contains(&machado), "{maca} e {machado}");
         assert_eq!(atraso_da_mao(Vec2::ZERO, 1.6), Vec2::ZERO);
-        // O gesto pesado demora mais.
+        // Atirar o que pesa demora mais; o golpe tem os tempos da tabela, pese o que pesar.
         let golpe = |item| {
             let mut maos = Maos { segura: item, ..default() };
-            maos.gesticular(Gesto::Golpe, 0.0);
+            maos.gesticular(Gesto::Atirar, 0.0);
             maos.fase(0.3).unwrap().1
         };
         assert!(golpe(Some(Item::Machado)) < golpe(Some(Item::Maca)));
+        let mut maos = Maos { segura: Some(Item::Machado), ..default() };
+        maos.gesticular(Gesto::Bate(Golpe::Machado, 1), 0.0);
+        assert!((maos.fase(0.45).unwrap().1 * Golpe::Machado.dura() - 0.45).abs() < 1e-4);
     }
 
     #[test]

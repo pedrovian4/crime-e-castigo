@@ -63,6 +63,10 @@ pub struct Sinais {
     pub tremor: f32,
     /// Por quanto a mão bêbada erra o alvo, em metros.
     pub erro: Vec3,
+    /// As mãos depois de uma briga, de 1 a 0 em um minuto (`briga.rs`).
+    pub abalo: f32,
+    /// A vista de quem apagou, de 0 a 1.
+    pub apagado: f32,
     piscou_ha: f32,
     ronco_em: f32,
     enxugou_ha: f32,
@@ -148,7 +152,7 @@ fn sentir(
 
 /// A pálpebra é um véu preto sobre a tela. Com os efeitos reduzidos, fecha só pela metade.
 fn cerrar(sinais: Res<Sinais>, opcoes: Res<Opcoes>, mut veu: Single<&mut BackgroundColor, With<Veu>>) {
-    let fechada = sinais.palpebra * if opcoes.consciencia_reduzida { 0.5 } else { 0.96 };
+    let fechada = (sinais.palpebra * if opcoes.consciencia_reduzida { 0.5 } else { 0.96 }).max(sinais.apagado);
     if veu.0.alpha() != fechada {
         veu.0.set_alpha(fechada);
     }

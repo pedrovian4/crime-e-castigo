@@ -1,0 +1,107 @@
+// Quem faz o quê numa briga de rua.
+//
+// revide: o que a pessoa faz quando é provocada ou empurrada.
+//   Logo        revida na hora
+//   Xinga       xinga; na segunda ofensa, briga
+//   Hesita      às vezes briga, e mal
+//   Adverte     o guarda: adverte, segura pelo colarinho
+//   Esbofeteia  um tapa só, e grita
+//   Bengala     ergue a bengala
+//   Chuta       chuta a canela e corre
+// apanha: o que ela faz quando leva um golpe.
+//   ChamaAmigos, GritaPega, Senta, Apito, Rua, NaoLevanta, Corre
+// forca: quanto equilíbrio o golpe dela tira de um tronco firme.
+// mira: chance de acertar quem está ao alcance e não recuou.
+// firmeza: divide o que cada golpe tira dela.
+// vontade: quanto ela ainda quer brigar. Só desce.
+(
+    tipos: {
+        Operario: (revide: Logo, apanha: ChamaAmigos, forca: 0.50, mira: 0.80, firmeza: 2.0, vontade: 2.6),
+        Mercador: (revide: Xinga, apanha: GritaPega, forca: 0.40, mira: 0.60, firmeza: 1.4, vontade: 1.4),
+        Estudante: (revide: Hesita, apanha: Senta, forca: 0.22, mira: 0.35, firmeza: 0.9, vontade: 0.45),
+        Guarda: (revide: Adverte, apanha: Apito, forca: 0.55, mira: 0.90, firmeza: 3.0, vontade: 6.0),
+        Mulher: (revide: Esbofeteia, apanha: Rua, forca: 0.10, mira: 0.85, firmeza: 0.8, vontade: 0.2),
+        Senhora: (revide: Esbofeteia, apanha: Rua, forca: 0.10, mira: 0.80, firmeza: 0.75, vontade: 0.2),
+        Velho: (revide: Bengala, apanha: NaoLevanta, forca: 0.18, mira: 0.40, firmeza: 0.5, vontade: 0.3),
+        Menino: (revide: Chuta, apanha: Corre, forca: 0.05, mira: 0.90, firmeza: 0.6, vontade: 0.2),
+    },
+    // Quando parte para cima.
+    revida: {
+        Operario: ["Agora você vai ver!", "Vem cá, fidalgote!", "Em mim ninguém põe a mão!"],
+        Mercador: ["Na minha banca, não! Larga!", "Eu te quebro, vagabundo!"],
+        Estudante: ["O senhor... o senhor não tem o direito!", "Pois venha, então!"],
+        Mulher: ["Atrevido!", "Tome, para aprender!"],
+        Senhora: ["Insolente!", "Que desaforo!"],
+        Velho: ["No meu tempo se respeitava cabelo branco!", "Chegue perto, chegue!"],
+        Menino: ["Toma!", "Seu bobo!"],
+        Guarda: ["Parado! Em nome da lei!"],
+    },
+    // A primeira ofensa de quem só xinga.
+    xinga: [
+        "Olha onde põe a mão, seu traste!",
+        "Mais uma dessas e eu lhe parto a cara.",
+        "Vá empurrar a sua mãe!",
+    ],
+    // Quem apanha e não quer mais.
+    desiste: [
+        "Chega... chega, eu vou embora.",
+        "Está louco! Deixe-me!",
+        "Basta. Não vale a pena.",
+    ],
+    implora: [
+        "Não me bata mais, pelo amor de Deus!",
+        "Chega, moço, chega...",
+        "Eu não fiz nada! Não fiz nada!",
+    ],
+    foge: ["Socorro! Um louco!", "Acudam!"],
+    // Quem venceu e vai embora.
+    venceu: [
+        "Fique aí no chão, que é o seu lugar.",
+        "Da próxima vez pense antes.",
+        "Estudante... Bah.",
+    ],
+    cansou: ["Chega. Não vale o suor.", "Suma da minha frente."],
+    // Quem separa.
+    separam: [
+        "Chega! Larguem-se, os dois!",
+        "Parem com isso! Olha a polícia!",
+        "Segura ele! Segura!",
+    ],
+    // A roda em volta.
+    torcida: [
+        "Briga! Briga!",
+        "Dá nele!",
+        "Chamem o guarda!",
+        "Dois homens feitos, que vergonha.",
+        "Deixa, deixa brigar.",
+    ],
+    // A rua contra quem bate em mulher, em velho.
+    rua: [
+        "Covarde! Numa mulher!",
+        "Peguem esse canalha!",
+        "Bater em velho! Não tem vergonha?",
+    ],
+    amigos: ["Ei! Estão batendo no Mitka!", "Deixa comigo, irmão!"],
+    pega: ["Pega! Pega ladrão! Guarda!", "Acudam! Estão me matando!"],
+    apito: ["Às armas! Agressão a um agente!", "Está preso! Não se mexa!"],
+    // O que o guarda diz ao chegar numa briga.
+    guarda: ["Circulando! Acabou a festa!", "Os dois comigo, se continuarem!"],
+    // O que ele mesmo pensa.
+    nao: ["Não."],
+    na_parede: ["A mão... Idiota.", "Os nós dos dedos em carne viva. Para quê?"],
+    no_chao: ["Fique no chão. Fique.", "Levantar para quê?"],
+    acordou: [
+        "Gosto de sangue na boca. Os bolsos de fora, vazios. Há quanto tempo estou aqui?",
+        "Frio. A boca cortada. Passaram por cima de mim como por cima de um cão.",
+    ],
+    depois: [
+        "As mãos não param. Olhe para elas.",
+        "Foi isso, então. Um homem que briga na rua.",
+    ],
+    matou: [
+        "Não se mexe. Não se mexe mais. Agora acabou, não há mais volta.",
+    ],
+    ameaca: ["Mais uma palavra e eu acabo com você.", "Suma. Agora. E não olhe para trás."],
+    perdao: ["Perdão. Perdi a cabeça. Vá, vá embora.", "Desculpe. Não sei o que me deu."],
+    perdoa: ["Louco... Está bem. Está bem.", "Vá com Deus, e trate dessa cabeça."],
+)

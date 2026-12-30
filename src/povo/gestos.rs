@@ -40,6 +40,8 @@ pub enum Quando {
     Epoca,
     /// Frio e chuva: soprar as mãos, tossir.
     Frio,
+    /// Só a pedido de uma briga (`briga.rs`): ninguém soca o ar esperando o bonde.
+    Briga,
 }
 
 #[derive(Debug)]
@@ -66,7 +68,7 @@ const fn c(t: f32, esquerda: Option<(Ancora, Vec3)>, direita: Option<(Ancora, Ve
 const SOLTO: (f32, f32) = (0.0, 0.0);
 use Ancora::{Ombro, OutraMao, Peito, Quadril, Rosto};
 
-pub const GESTOS: [Gesto; 19] = [
+pub const GESTOS: [Gesto; 22] = [
     Gesto {
         nome: "abre as mãos",
         quando: Quando::Falando,
@@ -276,6 +278,41 @@ pub const GESTOS: [Gesto; 19] = [
             c(1.6, None, None, SOLTO, SOLTO),
         ],
     },
+    // Os três de briga chegam ao contato em 0,36 s: é o aviso que o ombro dá (`briga::ANUNCIO`).
+    Gesto {
+        nome: "soco",
+        quando: Quando::Briga,
+        chaves: &[
+            c(0.0, None, None, SOLTO, SOLTO),
+            c(0.22, em(Peito, 0.08, 0.12, 0.28), em(Ombro, 0.12, -0.12, -0.08), (-0.04, -0.28), SOLTO),
+            c(0.36, em(Peito, 0.08, 0.10, 0.22), em(Ombro, -0.10, 0.02, 0.96), (0.14, 0.32), (0.04, -0.2)),
+            c(0.50, em(Peito, 0.08, 0.10, 0.24), em(Ombro, -0.08, 0.00, 0.80), (0.10, 0.22), (0.02, -0.1)),
+            c(0.90, None, None, SOLTO, SOLTO),
+        ],
+    },
+    Gesto {
+        nome: "bofetada",
+        quando: Quando::Briga,
+        chaves: &[
+            c(0.0, None, None, SOLTO, SOLTO),
+            c(0.22, None, em(Ombro, 0.48, 0.16, 0.10), (0.0, -0.22), SOLTO),
+            c(0.36, None, em(Ombro, -0.22, 0.10, 0.82), (0.06, 0.26), SOLTO),
+            c(0.52, None, em(Ombro, -0.46, 0.00, 0.52), (0.04, 0.30), SOLTO),
+            c(0.95, None, None, SOLTO, SOLTO),
+        ],
+    },
+    Gesto {
+        nome: "ergue a bengala",
+        quando: Quando::Briga,
+        chaves: &[
+            c(0.0, None, None, SOLTO, SOLTO),
+            c(0.25, None, em(Ombro, 0.16, 0.72, 0.14), (-0.05, 0.0), (-0.06, 0.0)),
+            c(0.36, None, em(Ombro, 0.10, 0.80, 0.22), (-0.06, 0.0), (-0.08, 0.0)),
+            c(0.80, None, em(Ombro, 0.14, 0.70, 0.26), (-0.04, 0.0), (-0.05, 0.0)),
+            c(1.20, None, em(Ombro, 0.10, 0.80, 0.20), (-0.06, 0.0), (-0.08, 0.0)),
+            c(1.70, None, None, SOLTO, SOLTO),
+        ],
+    },
 ];
 
 /// Aplica o gesto à pose, no instante `t` desde que ele começou. Entre duas chaves a passagem
@@ -398,7 +435,10 @@ mod testes {
                 assert!(chave.mao == [None, None] && chave.tronco == Vec2::ZERO && chave.cabeca == Vec2::ZERO, "{}: não começa ou não termina solto", g.nome);
             }
             assert!(primeira.t == 0.0 && g.chaves.windows(2).all(|p| p[1].t > p[0].t + 0.1), "{}: chaves fora de ordem ou coladas", g.nome);
-            assert!((1.0..8.0).contains(&g.duracao()), "{}: dura {} s", g.nome, g.duracao());
+            // Os de briga são secos: menos de um segundo, e o contato aos 0,36 s.
+            let minimo = if g.quando == Quando::Briga { 0.8 } else { 1.0 };
+            assert!((minimo..8.0).contains(&g.duracao()), "{}: dura {} s", g.nome, g.duracao());
+            assert!(g.quando != Quando::Briga || g.chaves.iter().any(|c| (c.t - crate::jogo::briga::ANUNCIO).abs() < 1e-4), "{}: o golpe não chega na hora anunciada", g.nome);
         }
         for quando in [Quando::Falando, Quando::Esperando, Quando::Epoca, Quando::Frio] {
             assert!(GESTOS.iter().filter(|g| g.quando == quando).count() >= 2, "{quando:?} tem gesto de menos");
@@ -420,7 +460,9 @@ mod testes {
                     // O tronco do boneco: da bacia aos ombros, um palmo para cada lado e para a frente.
                     let dentro = punho.x.abs() < 0.10 && punho.z.abs() < 0.07 && (0.92..1.38).contains(&punho.y);
                     assert!(!dentro, "{}: o punho {s} entrou no tronco em {punho} aos {} s", g.nome, k as f32 / 60.0);
-                    assert!(punho.distance(antes[s]) < 0.06, "{}: o punho {s} pulou {} m num quadro aos {} s", g.nome, punho.distance(antes[s]), k as f32 / 60.0);
+                    // Um soco anda mais num quadro que um aceno, mas também não dá tranco.
+                    let salto = if g.quando == Quando::Briga { 0.14 } else { 0.06 };
+                    assert!(punho.distance(antes[s]) < salto, "{}: o punho {s} pulou {} m num quadro aos {} s", g.nome, punho.distance(antes[s]), k as f32 / 60.0);
                     antes[s] = punho;
                 }
             }

@@ -43,6 +43,7 @@ Uso: crime-e-castigo [opções]
   --boato FEITO   quem está por perto viu o jogador fazer isto, para ensaiar a memória da rua:
                   empurrou, furtou, bateu, esmola, provocou ou ameacou
   --cena ID       encena à força uma cena de assets/cenas.ron, de novo a cada poucos segundos
+  --briga TIPO    o mais próximo desse tipo (Operario, Mercador, Estudante...) vem brigar
                   (freguesia, troco, bebado_enxotado, menino_e_maca, tombo, circular)";
 
 #[derive(Resource, Debug, Clone, PartialEq)]
@@ -100,6 +101,8 @@ pub struct Config {
     pub truques: Vec<(f32, String)>,
     /// O que a gente em volta viu o jogador fazer, para ensaiar a memória da rua.
     pub boato: Option<String>,
+    /// Um tipo de gente que vem brigar com o jogador logo que o jogo abre (`briga.rs`).
+    pub briga: Option<String>,
     /// Uma cena de rua (`assets/cenas.ron`) encenada à força, repetidas vezes.
     pub cena: Option<String>,
 }
@@ -139,6 +142,7 @@ impl Default for Config {
             consciencia: None,
             boato: None,
             cena: None,
+            briga: None,
             truques: Vec::new(),
         }
     }
@@ -245,6 +249,7 @@ impl Config {
                 }
                 "--boato" => c.boato = Some(args.next().filter(|nome| crate::povo::memoria::Feito::de_nome(nome).is_some()).ok_or("--boato precisa de empurrou, furtou, bateu, esmola, provocou ou ameacou")?),
                 "--cena" => c.cena = Some(args.next().ok_or("--cena precisa do id de uma cena de assets/cenas.ron")?),
+                "--briga" => c.briga = Some(args.next().filter(|nome| ron::from_str::<crate::povo::gente::Tipo>(nome).is_ok()).ok_or("--briga precisa de um tipo de gente: Operario, Mercador, Estudante, Mulher, Senhora, Velho, Menino ou Guarda")?),
                 "--ajuda" | "--help" => return Err(AJUDA.into()),
                 outro => return Err(format!("opção desconhecida: {outro}\n\n{AJUDA}")),
             }
