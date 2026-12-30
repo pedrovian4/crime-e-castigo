@@ -807,6 +807,10 @@ fn animar(
 
         let perto = ate_mim.length_squared() < PASSO_INTEIRO * PASSO_INTEIRO;
         let andar = corpo.andar;
+        // As hesitações de quem anda: olhar por cima do ombro, parar e apalpar o bolso.
+        let rampa = |desde: f32, ate: f32| ((agora - desde) / 0.4).min((ate - agora) / 0.4).clamp(0.0, 1.0);
+        let espia = 1.15 * rampa(pessoa.espia_ate - 1.8, pessoa.espia_ate) * if postura.semente.sin() > 0.0 { 1.0 } else { -1.0 };
+        let apalpa = rampa(pessoa.apalpa.0, pessoa.apalpa.1);
         let mut animo = Animo {
             // O corpo maior dá o mesmo passo mais devagar: a pose é a de quem tem o tamanho do molde.
             rapidez: corpo.rapidez / porte.sqrt(),
@@ -817,11 +821,11 @@ fn animar(
             falando,
             // Quem sente a mão no bolso vira a cabeça para o lado dele: pouco, depois mais.
             // Na curva a cabeça vai na frente do corpo.
-            olhar: cabeca.x - if pessoa.sente >= 0.75 { 1.0 } else if pessoa.sente >= 0.3 { 0.5 } else { 0.0 } + (0.3 * andar.curva).clamp(-0.4, 0.4) * (corpo.rapidez / 0.8).min(1.0),
-            aceno: aceno - cabeca.y,
+            olhar: cabeca.x - if pessoa.sente >= 0.75 { 1.0 } else if pessoa.sente >= 0.3 { 0.5 } else { 0.0 } + (0.3 * andar.curva).clamp(-0.4, 0.4) * (corpo.rapidez / 0.8).min(1.0) + espia,
+            aceno: aceno - cabeca.y + 0.25 * apalpa,
             sentado: false,
             no_lugar: andar.no_lugar,
-            bolso: ((pessoa.sente - 0.75) / 0.15).clamp(0.0, 1.0),
+            bolso: ((pessoa.sente - 0.75) / 0.15).clamp(0.0, 1.0).max(apalpa),
             impeto: andar.impeto,
             curva: andar.curva,
             preso: [Vec3::ZERO; 2],

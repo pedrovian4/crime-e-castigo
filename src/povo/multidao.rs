@@ -10,6 +10,7 @@ use crate::{
     mundo::cidade::{Cena, Materiais},
     config::Config,
     povo::corpos::{Corpos, mirada},
+    povo::marcha::{self, GradeDeGente, Vizinho},
     medicao::{Trecho, cronometrar},
     povo::rosto::Cara,
     interface::entrada::Intencao,
@@ -98,6 +99,19 @@ pub struct Pessoa {
     pub(crate) vitrine: Vec2,
     /// Até quando olha para um barulho em vez de olhar a banca.
     pub(crate) distraido: f32,
+    /// A velocidade com que anda de fato: arranca, freia e desvia com ela (`marcha.rs`).
+    pub(crate) vel: Vec2,
+    /// O lado que escolheu ao cruzar com alguém de frente (1 direita, -1 esquerda) e até quando vale.
+    pub(crate) lado: (i8, f32),
+    /// Há quantos segundos quer andar e não sai do lugar, e até quando força a passagem.
+    pub(crate) travado: f32,
+    pub(crate) fura_ate: f32,
+    /// Quando vem a próxima hesitação. Zero: ainda não sorteou.
+    pub(crate) hesita_em: f32,
+    /// Até quando diminui o passo e olha para trás.
+    pub espia_ate: f32,
+    /// Parou para apalpar o bolso: desde quando e até quando.
+    pub apalpa: (f32, f32),
 }
 
 /// O que o corpo precisa saber para se mexer.
@@ -173,7 +187,8 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Rodas>()
         .add_message::<AbrirAlas>()
         .add_systems(PostStartup, povoar)
-        .add_systems(Update, (mover, reciclar, alarmar, contato, prosear, animar).chain().in_set(Fase::Gente));
+        .init_resource::<GradeDeGente>()
+        .add_systems(Update, (enxergar, mover, reciclar, alarmar, contato, prosear, animar).chain().in_set(Fase::Gente));
 }
 
 /// Um coche vem vindo por aqui, neste rumo: quem está na frente dele sai para o lado.
@@ -273,6 +288,13 @@ fn povoar(
         enganado: false,
         vitrine: Vec2::ZERO,
         distraido: 0.0,
+        vel: Vec2::ZERO,
+        lado: (0, 0.0),
+        travado: 0.0,
+        fura_ate: 0.0,
+        hesita_em: 0.0,
+        espia_ate: 0.0,
+        apalpa: (0.0, 0.0),
         voz: voz_de(tipo, &mut sorte),
         de: 0,
         para: 0,
@@ -338,13 +360,45 @@ fn povoar(
     }
 }
 
+/// A que distância do jogador a gente deixa de desviar e de sentir parede: longe, o trajeto
+/// entre as esquinas já é livre e ninguém vê corpo atravessar corpo.
+const DESVIA_ATE: f32 = 60.0;
+/// A que distância da esquina o pedestre já toma a rua seguinte: é o que arredonda a curva.
+const CHEGOU: f32 = 0.6;
+
+/// Guarda a rua como está para o quadro seguinte: quem anda decide olhando esta foto, e não a
+/// decisão dos outros. Entram os pedestres, o jogador e o meio de cada roda de conversa.
+fn enxergar(mut grade: ResMut<GradeDeGente>, jogador: Single<(&Transform, &Jogador)>, gente: Query<(Entity, &Pessoa, &Transform), Without<Jogador>>, rodas: Res<Rodas>) {
+    let _t = cronometrar(Trecho::Multidao);
+    grade.limpar();
+    let (eu, jogador) = *jogador;
+    let centro = eu.translation.xz();
+    // O jogador é um estudante como outro qualquer: cedem a ele ou não conforme quem são.
+    grade.por(Vizinho { chave: u32::MAX, em: centro, vel: jogador.velocidade, raio: RAIO, vez: marcha::vez(Tipo::Estudante) });
+    let longe = (DESVIA_ATE + marcha::VISTA).powi(2);
+    for (entidade, p, transform) in &gente {
+        let em = transform.translation.xz();
+        if p.recolhido || em.distance_squared(centro) > longe {
+            continue;
+        }
+        let parado = matches!(p.estado, Estado::Roda | Estado::Posto | Estado::Atendendo);
+        grade.por(Vizinho { chave: entidade.index_u32(), em, vel: if parado { Vec2::ZERO } else { p.vel }, raio: RAIO, vez: if parado { marcha::FIXO } else { marcha::vez(p.tipo) } });
+    }
+    // Ninguém corta uma conversa pelo meio.
+    for (k, roda) in rodas.rodas.iter().enumerate().filter(|(_, r)| r.gente.len() > 1 && r.centro.distance_squared(centro) < longe) {
+        grade.por(Vizinho { chave: u32::MAX - 1 - k as u32, em: roda.centro, vel: Vec2::ZERO, raio: 0.55, vez: marcha::FIXO });
+    }
+}
+
 fn mover(
     tempo: Res<Time>,
     mapa: Res<Mapa>,
     colisao: Res<Colisao>,
     atmosfera: Res<Atmosfera>,
     busca: Res<crate::jogo::furto::Busca>,
-    mut gente: Query<(&mut Pessoa, &mut Transform), Without<Jogador>>,
+    grade: Res<GradeDeGente>,
+    jogador: Single<&Transform, With<Jogador>>,
+    mut gente: Query<(Entity, &mut Pessoa, &mut Transform), Without<Jogador>>,
 ) {
     let _t = cronometrar(Trecho::Multidao);
     let dt = tempo.delta_secs();
@@ -356,7 +410,8 @@ fn mover(
     // O guarda vai aonde viu o jogador por último, não aonde ele está.
     let alvo_do_guarda = busca.visto_em;
     let agora = tempo.elapsed_secs();
-    gente.par_iter_mut().for_each(|(mut p, mut transform)| {
+    let (grade, centro) = (&*grade, jogador.translation.xz());
+    gente.par_iter_mut().for_each(|(entidade, mut p, mut transform)| {
         if p.sente > 0.0 {
             p.sente = (p.sente - 0.08 * dt).max(0.0);
         }
@@ -370,15 +425,57 @@ fn mover(
             let d = falta.length();
             (d > folga.max(rapidez * dt)).then(|| aqui + falta / d * rapidez * dt)
         };
+        let mut rumo_do_corpo = None;
         match p.estado {
-            Estado::Andando => match ir(mapa.nos[p.para as usize] + p.desvio, p.velocidade * p.porte.sqrt() * pressa * cisma, 0.05) {
-                Some(passo) => novo = passo,
-                None => {
+            Estado::Andando => {
+                let falta = mapa.nos[p.para as usize] + p.desvio - aqui;
+                let d = falta.length();
+                if d < CHEGOU {
                     let (em, veio_de) = (p.para, p.de);
                     p.de = em;
-                    p.para = proxima_esquina(&mapa, em, veio_de, &mut p.sorte);
+                    // Uma vez em cinquenta a pessoa muda de ideia na esquina e volta por onde veio.
+                    p.para = if p.sorte.ate(50) == 0 { veio_de } else { proxima_esquina(&mapa, em, veio_de, &mut p.sorte) };
                 }
-            },
+                // De tempos em tempos alguém diminui e olha para trás, ou para e apalpa o bolso.
+                if p.hesita_em == 0.0 {
+                    p.hesita_em = agora + p.sorte.entre(15.0, 110.0);
+                } else if agora >= p.hesita_em {
+                    p.hesita_em = agora + p.sorte.entre(60.0, 120.0);
+                    if matches!(p.tipo, Tipo::Mercador | Tipo::Senhora) && p.sorte.ate(2) == 0 {
+                        p.apalpa = (agora, agora + 2.4);
+                    } else {
+                        p.espia_ate = agora + 1.8;
+                    }
+                }
+                let hesita = if agora < p.apalpa.1 { 0.0 } else if agora < p.espia_ate { 0.45 } else { 1.0 };
+                let quer = falta / d.max(1e-3) * p.velocidade * p.porte.sqrt() * pressa * cisma * hesita;
+                if aqui.distance_squared(centro) < DESVIA_ATE * DESVIA_ATE {
+                    let feitio = marcha::feitio(p.tipo);
+                    let eu = Vizinho { chave: entidade.index_u32(), em: aqui, vel: p.vel, raio: RAIO, vez: marcha::vez(p.tipo) };
+                    let lembra = if agora < p.lado.1 { p.lado.0 } else { 0 };
+                    // Quem ficou preso tempo demais numa passagem estreita força a passagem.
+                    let desvio = if agora < p.fura_ate { marcha::Desvio::default() } else { marcha::desviar(&eu, quer, grade, lembra) };
+                    if desvio.escolha != 0 && lembra == 0 {
+                        // Uma vez em doze, meio passo para o lado errado antes de acertar.
+                        p.lado = if p.sorte.ate(12) == 0 { (-desvio.escolha, agora + 0.35) } else { (desvio.escolha, agora + 1.0) };
+                    }
+                    p.vel = marcha::andar(p.vel, quer, &desvio, &feitio, dt);
+                    let passo = aqui + p.vel * dt;
+                    novo = colisao.resolver(passo, RAIO);
+                    if novo != passo {
+                        p.vel = (novo - aqui) / dt;
+                    }
+                    p.travado = if hesita > 0.0 && p.vel.length_squared() < 0.04 { p.travado + dt } else { 0.0 };
+                    if p.travado > 4.0 {
+                        (p.travado, p.fura_ate) = (0.0, agora + 1.5);
+                    }
+                    let (rumo, _, _) = transform.rotation.to_euler(EulerRot::YXZ);
+                    rumo_do_corpo = Some(marcha::virar(rumo, p.vel, &feitio, dt));
+                } else {
+                    p.vel = quer;
+                    novo = aqui + quer * dt;
+                }
+            }
             Estado::Voltando => match ir(p.casa, 1.5, 0.12) {
                 Some(passo) => novo = colisao.resolver(passo, RAIO),
                 None => {
@@ -405,8 +502,14 @@ fn mover(
         // Quem tem corpo esculpido sobe e desce pela própria bacia, com os pés no chão.
         let pisada = if p.encorpado || p.estado == Estado::Cambaleando { 0.0 } else { p.fase.sin().abs() * 0.03 * p.passo.min(1.5) };
         transform.translation = Vec3::new(novo.x, if p.recolhido { -200.0 } else { pisada }, novo.y);
+        if p.estado != Estado::Andando {
+            p.vel = (novo - aqui) / dt;
+        }
         let rumo = if andou > 1e-4 && p.estado != Estado::Cambaleando { Some(novo - aqui) } else { olhar };
-        if let Some(rumo) = rumo.filter(|r| r.length_squared() > 1e-8) {
+        if let Some(rumo) = rumo_do_corpo {
+            // Quem anda vira o corpo com limite: mais depressa parado do que em marcha.
+            transform.rotation = Quat::from_rotation_y(rumo);
+        } else if let Some(rumo) = rumo.filter(|r| r.length_squared() > 1e-8) {
             let tombo = if p.estado == Estado::Cambaleando { 0.35 * (p.impulso.length() / 3.4).min(1.0) } else { 0.0 };
             let giro = Quat::from_rotation_y(f32::atan2(-rumo.x, -rumo.y)) * Quat::from_rotation_x(-tombo);
             transform.rotation = transform.rotation.slerp(giro, (9.0 * dt).min(1.0));
