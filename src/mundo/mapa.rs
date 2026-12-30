@@ -470,6 +470,8 @@ pub struct Colisao {
     limites: Rect,
     /// Só as paredes dos prédios, para pendurar nelas portas e vitrines.
     paredes: Vec<[Vec2; 2]>,
+    /// As mesmas paredes por célula: o raio só confere as das células que atravessa.
+    grade_paredes: HashMap<IVec2, Vec<u32>>,
 }
 
 const CELULA: f32 = 16.0;
@@ -480,12 +482,14 @@ fn celula(p: Vec2) -> IVec2 {
 
 impl Colisao {
     pub fn nova(mapa: &Mapa) -> Self {
-        let mut c = Self { segmentos: Vec::new(), grade: HashMap::new(), limites: mapa.limites.inflate(-20.0), paredes: Vec::new() };
+        let mut c = Self { segmentos: Vec::new(), grade: HashMap::new(), limites: mapa.limites.inflate(-20.0), paredes: Vec::new(), grade_paredes: HashMap::new() };
         for bloco in mapa.blocos.values() {
             for predio in &bloco.predios {
                 for anel in &predio.forma {
                     c.linha(anel, true);
-                    c.paredes.extend((0..anel.len()).map(|i| [anel[i], anel[(i + 1) % anel.len()]]));
+                    for i in 0..anel.len() {
+                        c.parede(anel[i], anel[(i + 1) % anel.len()]);
+                    }
                 }
             }
             for linha in bloco.linhas[MARGEM].iter().chain(&bloco.linhas[GUARDA]) {
@@ -511,6 +515,17 @@ impl Colisao {
         for z in min.y..=max.y {
             for x in min.x..=max.x {
                 self.grade.entry(IVec2::new(x, z)).or_default().push(i);
+            }
+        }
+    }
+
+    fn parede(&mut self, a: Vec2, b: Vec2) {
+        let i = self.paredes.len() as u32;
+        self.paredes.push([a, b]);
+        let (min, max) = (celula(a.min(b) - 1.0), celula(a.max(b) + 1.0));
+        for z in min.y..=max.y {
+            for x in min.x..=max.x {
+                self.grade_paredes.entry(IVec2::new(x, z)).or_default().push(i);
             }
         }
     }
@@ -542,6 +557,43 @@ impl Colisao {
 
     /// O primeiro prédio na direção do olhar, ignorando muretas e margens.
     pub fn raio_parede(&self, de: Vec2, dir: Vec2, alcance: f32) -> Option<Vec2> {
+        let r = dir * alcance;
+        let corta = |&[a, b]: &[Vec2; 2]| {
+            let s = b - a;
+            let denominador = r.perp_dot(s);
+            let (t, u) = ((a - de).perp_dot(s) / denominador, (a - de).perp_dot(r) / denominador);
+            (denominador.abs() > 1e-9 && (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some(t)
+        };
+        // Anda pelas células que o raio atravessa, da origem para a ponta, e para na primeira
+        // em que a batida mais próxima acontece antes de sair dela.
+        let (mut c, fim) = (celula(de), celula(de + r));
+        let passo = IVec2::new(if r.x > 0.0 { 1 } else { -1 }, if r.y > 0.0 { 1 } else { -1 });
+        let borda = |c: i32, p: i32| (if p > 0 { c + 1 } else { c }) as f32 * CELULA;
+        let eixo = |d: f32, de: f32, c: i32, p: i32| if d.abs() < 1e-9 { (f32::INFINITY, f32::INFINITY) } else { ((borda(c, p) - de) / d, CELULA / d.abs()) };
+        let ((mut sai_x, anda_x), (mut sai_z, anda_z)) = (eixo(r.x, de.x, c.x, passo.x), eixo(r.y, de.y, c.y, passo.y));
+        let mut perto: Option<f32> = None;
+        for _ in 0..4096 {
+            for &i in self.grade_paredes.get(&c).into_iter().flatten() {
+                if let Some(t) = corta(&self.paredes[i as usize]).filter(|&t| perto.is_none_or(|p| t < p)) {
+                    perto = Some(t);
+                }
+            }
+            let sai = sai_x.min(sai_z);
+            if c == fim || sai > 1.0 || perto.is_some_and(|t| t <= sai) {
+                break;
+            }
+            if sai_x < sai_z {
+                (c.x, sai_x) = (c.x + passo.x, sai_x + anda_x);
+            } else {
+                (c.y, sai_z) = (c.y + passo.y, sai_z + anda_z);
+            }
+        }
+        perto.map(|t| de + r * t)
+    }
+
+    /// A mesma conta, olhando todas as paredes da cidade: só para conferir a outra.
+    #[cfg(test)]
+    fn raio_parede_bruto(&self, de: Vec2, dir: Vec2, alcance: f32) -> Option<Vec2> {
         let r = dir * alcance;
         let perto = self.paredes.iter().filter_map(|&[a, b]| {
             let s = b - a;
@@ -716,6 +768,35 @@ mod testes {
         }
         assert!(total > 20_000);
         assert_eq!(barradas, 0, "{barradas} de {total} trechos de rua barrados");
+    }
+
+    #[test]
+    fn o_raio_pela_grade_acha_a_mesma_parede_que_olhando_todas() {
+        let mapa = Mapa::carregar().unwrap();
+        let colisao = Colisao::nova(&mapa);
+        let mut sorte = Sorte::nova(11);
+        let (mut bateram, mut pela_grade, mut bruto) = (0, std::time::Duration::ZERO, std::time::Duration::ZERO);
+        for k in 0..3000 {
+            let de = mapa.nos[sorte.ate(mapa.nos.len())] + Vec2::new(sorte.entre(-3.0, 3.0), sorte.entre(-3.0, 3.0));
+            let dir = Vec2::from_angle(sorte.entre(0.0, std::f32::consts::TAU));
+            // Raios curtos, médios e longos, e alguns retos num eixo.
+            let dir = if k % 17 == 0 { Vec2::X } else if k % 19 == 0 { Vec2::NEG_Y } else { dir };
+            let alcance = [0.9, 9.0, 30.0, 120.0, 280.0][k % 5];
+            let antes = std::time::Instant::now();
+            let rapido = colisao.raio_parede(de, dir, alcance);
+            pela_grade += antes.elapsed();
+            let antes = std::time::Instant::now();
+            let certo = colisao.raio_parede_bruto(de, dir, alcance);
+            bruto += antes.elapsed();
+            match (rapido, certo) {
+                (Some(a), Some(b)) => assert!(a.distance(b) < 0.01, "raio {k}: {a} pela grade, {b} olhando todas"),
+                (None, None) => {}
+                outro => panic!("raio {k} de {de} para {dir} x {alcance}: {outro:?}"),
+            }
+            bateram += rapido.is_some() as u32;
+        }
+        println!("{} paredes; 3000 raios: {pela_grade:?} pela grade, {bruto:?} olhando todas; {bateram} bateram", colisao.paredes.len());
+        assert!(bateram > 1000 && pela_grade * 5 < bruto);
     }
 
     #[test]
