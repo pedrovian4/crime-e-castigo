@@ -469,6 +469,7 @@ pub(crate) fn contato(
     mut gente: Query<(Entity, &mut Pessoa, &mut Transform), Without<Jogador>>,
     mut falar: MessageWriter<Fala>,
     mut sons: MessageWriter<Som>,
+    mut impactos: MessageWriter<crate::jogo::impacto::Impacto>,
     mut empurroes: MessageWriter<Empurrao>,
     mut conversa: ResMut<Conversa>,
     mut sorte: Local<Option<Sorte>>,
@@ -538,6 +539,10 @@ pub(crate) fn contato(
                 p.calado = agora + 2.0;
                 p.derrubar(jogador.velocidade.normalize_or_zero() * 3.4, agora, 0.8, aqui);
                 jogador.velocidade *= 0.35;
+                // O encontrão também se sente do lado de cá.
+                let lado = fora.perp_dot(frente).signum();
+                impactos.write(crate::jogo::impacto::Impacto::novo(crate::jogo::impacto::Contato::Pancada, Vec3::new(lado, 0.0, -1.0), 0.75));
+                sons.write(Som::aqui("pano", 0.6));
                 sons.write(Som::em(p.tipo.grito(), t.translation + Vec3::Y * 1.5, 1.0));
                 falar.write(p.diz(t.translation, Falas::uma(&falas.empurrao[&p.tipo], sorte)));
                 match p.tipo {
@@ -553,6 +558,9 @@ pub(crate) fn contato(
                 agredido = Some(entidade);
             } else if agora >= p.calado && rapidez > 0.7 {
                 p.calado = agora + 3.0;
+                // Esbarrão: o ombro cede um pouco para o lado de quem passou.
+                impactos.write(crate::jogo::impacto::Impacto::novo(crate::jogo::impacto::Contato::Mao, Vec3::new(fora.perp_dot(frente).signum(), 0.0, -0.3), 0.4));
+                sons.write(Som::aqui("pano", 0.3));
                 p.desvio = (p.desvio + fora.perp() * 0.6).clamp_length_max(2.2);
                 if sorte.ate(100) < 55 {
                     falar.write(p.diz(t.translation, Falas::uma(&falas.esbarrao[&p.tipo], sorte)));

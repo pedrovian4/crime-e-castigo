@@ -303,7 +303,8 @@ fn atualizar(
             // A pausa tem tela própria (`pausa.rs`).
             Painel::Pausa => String::new(),
             Painel::Estado => {
-                let estado = vida.estado();
+                // O corpo fala por sinais; as palavras dele ficam para a pausa.
+                let estado = vida.estado(false);
                 // Os bolsos só se leem com o casaco aberto, ou com a lista fixa ligada nas opções.
                 match (estado.is_empty(), opcoes.bolsos || maos.aberto > 0.5) {
                     (true, true) => vida.bolsos(),

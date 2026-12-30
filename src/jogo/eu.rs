@@ -647,7 +647,7 @@ fn viver(
     corpos: Res<Corpos>,
     maos: Res<Maos>,
     itens: Res<Itens>,
-    (vida, colisao): (Res<Vida>, Res<Colisao>),
+    (vida, colisao, sinais): (Res<Vida>, Res<Colisao>, Res<crate::jogo::sinais::Sinais>),
     jogador: Single<(&mut Jogador, &Transform)>,
     gente: Query<&Transform, (With<Pessoa>, Without<Jogador>, Without<MeuCorpo>, Without<Junta>)>,
     meu: Option<Single<(&mut MeuCorpo, &mut Transform), Without<Jogador>>>,
@@ -707,7 +707,8 @@ fn viver(
     let atraso = atraso_da_mao(corpo.virada, jogador.carga);
     // Consciência baixa: as mãos tremem.
     let medo = ((30.0 - vida.consciencia) / 30.0).clamp(0.0, 1.0);
-    let tremor = Vec3::new((agora * 31.0).sin(), (agora * 37.0 + 1.0).sin(), (agora * 29.0 + 2.0).sin()) * 0.006 * medo;
+    // As mãos tremem de medo e de frio: roupa encharcada num dia frio não se esconde.
+    let tremor = Vec3::new((agora * 31.0).sin(), (agora * 37.0 + 1.0).sin(), (agora * 29.0 + 2.0).sin()) * 0.006 * (medo + 0.8 * sinais.tremor).min(1.4);
 
     // Parede em frente e gente a um braço: as mãos se recolhem ou se adiantam.
     let rumo_do_olhar = jogador.frente();
@@ -739,6 +740,19 @@ fn viver(
             vira[1] = (direto.rumo(-0.2, 0.5, 0.8), direto.rumo(-0.3, -0.8, 0.3));
             fecho = 0.25;
         }
+    } else if let Some(t) = sinais.enxuga.filter(|_| !maos.ocupadas(agora) && maos.furta.is_none()) {
+        // Calor: a manga esquerda passa pela testa, de um lado ao outro.
+        let de = esqueleto.punho(&pose, 0);
+        let testa = direto.ponto(-0.10 + 0.16 * t, 0.07, 0.15);
+        alvo[0] = Some(de.lerp(testa, vai_e_volta(t, 0.3, 0.75)));
+        vira[0] = (direto.rumo(0.9, 0.35, 0.1), direto.rumo(0.0, -0.3, -1.0));
+        fecho_esquerdo = 0.2;
+    } else if sinais.aperto > 0.02 && !maos.ocupadas(agora) && maos.furta.is_none() && maos.bilhete < 0.02 {
+        // Fome: a esquerda aperta o casaco contra a barriga enquanto o ronco dura.
+        let de = esqueleto.punho(&pose, 0);
+        alvo[0] = Some(de.lerp(olhar.ponto(-0.03, -0.40, 0.17), amaciar(sinais.aperto.min(1.0) * 2.0)) + tremor);
+        vira[0] = (olhar.rumo(0.8, -0.1, 0.3), olhar.rumo(0.0, 0.0, -1.0));
+        fecho_esquerdo = 0.75;
     } else if let Some((ponto, fundo, chegada)) = maos.furta {
         // Do mundo para o referencial do modelo, que olha para +Z.
         let no_corpo = lugar.rotation.inverse() * (ponto - lugar.translation);
@@ -789,9 +803,10 @@ fn viver(
         let descanso = alvo[1].unwrap_or_else(|| esqueleto.punho(&pose, 1));
         match gesto {
             Gesto::Pegar(ponto) => {
-                // Do mundo para o referencial do modelo, que olha para +Z.
+                // Do mundo para o referencial do modelo, que olha para +Z. Bêbada, a mão erra
+                // o alvo por centímetros.
                 let no_corpo = lugar.rotation.inverse() * (ponto - lugar.translation);
-                let no_modelo = Vec3::new(-no_corpo.x, no_corpo.y, -no_corpo.z);
+                let no_modelo = Vec3::new(-no_corpo.x, no_corpo.y, -no_corpo.z) + sinais.erro;
                 // O punho para um palmo antes: quem chega à peça são os dedos.
                 let ate = no_modelo - (no_modelo - direto.olho).normalize_or(Vec3::Z) * 0.09;
                 alvo[1] = Some(descanso.lerp(ate, vai_e_volta(t, 0.45, 0.6)));

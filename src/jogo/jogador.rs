@@ -420,6 +420,10 @@ fn mover(
         let chao = mapa.chao_em(depois, clima.as_ref().map_or(0.0, |c| c.molhado));
         sons.write(Som::aqui(chao.som(), (0.18 + 0.40 * forca) * if chao == Chao::Poca { 1.3 } else { 1.0 }));
         pisou.write(Pisada { pe: agora_no_passo.rem_euclid(2) as usize, forca, chao, ruido: (2.0 + 16.0 * forca * forca) * chao.ruido() });
+        // De roupa encharcada, todo passo chapinha um pouco, em qualquer chão.
+        if vida.molhado > 60.0 && chao != Chao::Poca {
+            sons.write(Som::aqui("passo_poca", 0.10 + 0.10 * forca));
+        }
         if forca > 0.6 {
             impactos.write(Impacto::novo(Contato::Passo, Vec3::Y, forca));
         }

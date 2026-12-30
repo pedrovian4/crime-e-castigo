@@ -105,6 +105,7 @@ fn folhear(
     teclas: Res<ButtonInput<KeyCode>>,
     controles: Query<&Gamepad>,
     lidas: Res<Lidas>,
+    vida: Res<crate::jogo::vida::Vida>,
     mut opcoes: ResMut<Opcoes>,
     mut cursor: ResMut<Cursor>,
     mut tela: Single<&mut Node, With<Tela>>,
@@ -144,9 +145,14 @@ fn folhear(
         let novo = match coluna {
             Coluna::Opcoes => opcoes_escritas(&opcoes, cursor.linha).0,
             Coluna::Valores => opcoes_escritas(&opcoes, cursor.linha).1,
-            Coluna::Falas if lidas.total() == 0 => "O que foi dito\n\nAinda nada.".into(),
             Coluna::Falas => {
-                let mut linhas = vec!["O que foi dito".to_string(), String::new()];
+                // O que o corpo vinha dizendo por sinais, por extenso, para quem não percebeu.
+                let estado = vida.estado(true);
+                let como = if estado.is_empty() { "Como ele está: de pé.".to_string() } else { format!("Como ele está: {}.", estado.join(", ")) };
+                let mut linhas = vec![como, "O que foi dito".to_string(), String::new()];
+                if lidas.total() == 0 {
+                    linhas.push("Ainda nada.".into());
+                }
                 linhas.extend(lidas.pagina(cursor.recuo, A_VISTA).cloned());
                 if teto > 0 {
                     linhas.push(String::new());

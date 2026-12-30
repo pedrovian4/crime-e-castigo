@@ -215,14 +215,17 @@ impl Vida {
     }
 
     /// O estado em palavras, do jeito que um homem se sente, não em números.
-    pub fn estado(&self) -> Vec<&'static str> {
+    /// O que se escreve sobre ele. `do_corpo` inclui o que o corpo já mostra por sinais
+    /// (`sinais.rs`): fome, sono, vodca, roupa molhada, calor. Na tela de jogo isso não se
+    /// escreve; na pausa, sim.
+    pub fn estado(&self, do_corpo: bool) -> Vec<&'static str> {
         let faixas = [
-            (self.fome > 80.0, "faminto"),
-            (self.fome > 55.0 && self.fome <= 80.0, "com fome"),
-            (self.sono > 80.0, "exausto"),
-            (self.embriaguez > 30.0, "bêbado"),
-            (self.molhado > 60.0, "encharcado"),
-            (self.graus > 29.0 && self.molhado <= 60.0, "sufocado pelo calor"),
+            (do_corpo && self.fome > 80.0, "faminto"),
+            (do_corpo && self.fome > 55.0 && self.fome <= 80.0, "com fome"),
+            (do_corpo && self.sono > 80.0, "exausto"),
+            (do_corpo && self.embriaguez > 30.0, "bêbado"),
+            (do_corpo && self.molhado > 60.0, "encharcado"),
+            (do_corpo && self.graus > 29.0 && self.molhado <= 60.0, "sufocado pelo calor"),
             (self.consciencia < 25.0, "à beira do delírio"),
             ((25.0..50.0).contains(&self.consciencia), "a consciência pesa"),
             (self.calor > 40.0, "a polícia repara em você"),
@@ -670,16 +673,16 @@ mod testes {
         fresco.expor(4.0, 20.0, 0.0);
         abafado.expor(4.0, 33.0, 0.0);
         assert!(abafado.sono > fresco.sono + 5.0, "quatro horas de calor cansam");
-        assert!(abafado.estado().contains(&"sufocado pelo calor") && !fresco.estado().contains(&"sufocado pelo calor"));
+        assert!(abafado.estado(true).contains(&"sufocado pelo calor") && !fresco.estado(true).contains(&"sufocado pelo calor"));
 
         let mut na_chuva = Vida::default();
         let antes = na_chuva.consciencia;
         na_chuva.expor(0.2, 15.0, 1.0);
-        assert!(na_chuva.estado().contains(&"encharcado"), "doze minutos de aguaceiro: {}", na_chuva.molhado);
+        assert!(na_chuva.estado(true).contains(&"encharcado"), "doze minutos de aguaceiro: {}", na_chuva.molhado);
         na_chuva.expor(1.0, 15.0, 1.0);
         assert!(na_chuva.consciencia < antes, "roupa molhada pesa");
         na_chuva.expor(2.5, 22.0, 0.0);
-        assert!(!na_chuva.estado().contains(&"encharcado"), "duas horas e meia depois ainda molhado: {}", na_chuva.molhado);
+        assert!(!na_chuva.estado(true).contains(&"encharcado"), "duas horas e meia depois ainda molhado: {}", na_chuva.molhado);
     }
 
     #[test]
@@ -690,7 +693,7 @@ mod testes {
         de_noite.passar(4.0, 1.0);
         assert!(de_dia.consciencia < 78.0, "fome extrema corrói");
         assert!(de_noite.consciencia < de_dia.consciencia, "no escuro pesa mais");
-        assert!(de_dia.estado().contains(&"faminto"));
+        assert!(de_dia.estado(true).contains(&"faminto"));
     }
 
     #[test]

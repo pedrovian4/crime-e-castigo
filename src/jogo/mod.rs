@@ -10,4 +10,5 @@ pub mod furto;
 pub mod impacto;
 pub mod jogador;
 pub mod salvar;
+pub mod sinais;
 pub mod vida;
