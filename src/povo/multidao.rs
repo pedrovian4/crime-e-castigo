@@ -11,7 +11,9 @@ use crate::{
     config::Config,
     povo::corpos::{Corpos, mirada},
     povo::marcha::{self, GradeDeGente, Vizinho},
+    povo::almas::{self, Cidade, Paradeiro},
     povo::olhar::Fita,
+    povo::rumos::Rumos,
     povo::sentidos::{self, Conduta, Ocasiao, Pes, Reacao, Reacoes},
     medicao::{Trecho, cronometrar},
     povo::rosto::Cara,
@@ -20,7 +22,7 @@ use crate::{
     povo::gente::{COTOVELO, Elenco, Figurino, JOELHO, OMBRO, PESCOCO, QUADRIL, Tipo},
     jogo::jogador::Jogador,
     atmosfera::clima::Tempo,
-    atmosfera::luz::Atmosfera,
+    atmosfera::luz::{Atmosfera, Relogio},
     jogo::furto::olhar_do_feirante,
     mundo::mapa::{Colisao, Mapa, Sorte},
     mundo::marcos::Postos,
@@ -119,6 +121,17 @@ pub struct Pessoa {
     pub(crate) certo_ate: f32,
     /// O que vai fazer daqui a um instante: ninguém reage no mesmo quadro em que vê.
     pub(crate) pendente: Option<Pendente>,
+    /// É um corpo do rodízio da rua: pode vestir uma alma ou andar ao acaso. Quem está em roda
+    /// fixa ou atrás de banca não é.
+    pub(crate) solto: bool,
+    /// A alma que este corpo veste (`almas.rs`). Sem ela, é um passante qualquer.
+    pub alma: Option<u32>,
+    /// Aonde vai (um destino de `Rumos`), se já chegou, e se ao chegar entra pela porta.
+    pub(crate) destino: Option<u16>,
+    pub(crate) chegou: bool,
+    pub(crate) entra: bool,
+    /// Quando saiu de cena pela última vez.
+    pub(crate) solto_em: f32,
     /// Encara o jogador desde quando e até quando, sem que isso queira dizer nada (`paranoia.rs`).
     pub fita: (f32, f32),
     /// Quando aponta o jogador com o queixo.
@@ -196,6 +209,12 @@ impl Pessoa {
             pendente: None,
             fita: (0.0, 0.0),
             queixo: -9.0,
+            solto: false,
+            alma: None,
+            destino: None,
+            chegou: false,
+            entra: false,
+            solto_em: -9.0,
             voz: voz_de(tipo, &mut sorte),
             de: 0,
             para: 0,
@@ -218,6 +237,13 @@ impl Pessoa {
             recolhido: false,
             membros: [Entity::PLACEHOLDER; 10],
         }
+    }
+
+    /// Sai de cena: o corpo fica à disposição de outra alma, ou de um passante.
+    fn sair(&mut self, agora: f32) {
+        (self.alma, self.destino, self.chegou, self.entra) = (None, None, false, false);
+        (self.recolhido, self.solto_em) = (true, agora);
+        (self.estado, self.base, self.pendente, self.suspeita) = (Estado::Andando, Estado::Andando, None, 0.0);
     }
 
     /// Para os testes de outros módulos: um operário qualquer, e o mesmo posto numa roda.
@@ -309,7 +335,8 @@ pub fn plugin(app: &mut App) {
         .init_resource::<GradeDeGente>()
         .init_resource::<Denuncias>()
         .add_systems(PreStartup, sentidos::carregar)
-        .add_systems(Update, (enxergar, mover, reciclar, vigiar, alarmar, contato, prosear, animar).chain().in_set(Fase::Gente));
+        .add_systems(PostStartup, fundar.before(povoar))
+        .add_systems(Update, (enxergar, mover, habitar, vigiar, alarmar, contato, prosear, animar).chain().in_set(Fase::Gente));
 }
 
 /// Um coche vem vindo por aqui, neste rumo: quem está na frente dele sai para o lado.
@@ -424,6 +451,7 @@ fn povoar(
         let figurino = &figurinos[sorteio.ate(figurinos.len())];
         let mut p = nova(figurino.tipo, Sorte::nova(i as u64 + 100));
         i += 1;
+        p.solto = true;
         let Some(de) = mapa.no_perto(centro, 4.0, LONGE - 20.0, &mut p.sorte) else { continue };
         (p.de, p.para) = (de, proxima_esquina(&mapa, de, de, &mut p.sorte));
         let pos = mapa.nos[de as usize].lerp(mapa.nos[p.para as usize], p.sorte.entre(0.0, 1.0)) + p.desvio;
@@ -478,10 +506,12 @@ fn mover(
     atmosfera: Res<Atmosfera>,
     busca: Res<crate::jogo::furto::Busca>,
     grade: Res<GradeDeGente>,
+    rumos: Option<Res<Rumos>>,
     jogador: Single<&Transform, With<Jogador>>,
     mut gente: Query<(Entity, &mut Pessoa, &mut Transform), Without<Jogador>>,
 ) {
     let _t = cronometrar(Trecho::Multidao);
+    let rumos = rumos.as_deref();
     let dt = tempo.delta_secs();
     if dt == 0.0 {
         return;
@@ -514,8 +544,22 @@ fn mover(
                 if d < CHEGOU {
                     let (em, veio_de) = (p.para, p.de);
                     p.de = em;
-                    // Uma vez em cinquenta a pessoa muda de ideia na esquina e volta por onde veio.
-                    p.para = if p.sorte.ate(50) == 0 { veio_de } else { proxima_esquina(&mapa, em, veio_de, &mut p.sorte) };
+                    match p.destino.zip(rumos).map(|(destino, rumos)| rumos.rumo(destino)).filter(|rumo| rumo.falta(em).is_some()) {
+                        // Quem vai a algum lugar lê a saída na árvore do destino.
+                        Some(rumo) => {
+                            let adiante = rumo.proximo_variado(&mapa, em, veio_de, &mut p.sorte);
+                            if adiante == em {
+                                // Chegou: encosta junto à parede. Ali fica, ou por ali entra.
+                                p.chegou = true;
+                                (p.estado, p.base) = (Estado::Voltando, Estado::Roda);
+                                (p.casa, p.foco) = (canto_do(&mapa, &colisao, em, p.semente), mapa.nos[em as usize]);
+                            } else {
+                                p.para = adiante;
+                            }
+                        }
+                        // Uma vez em cinquenta a pessoa muda de ideia na esquina e volta por onde veio.
+                        None => p.para = if p.sorte.ate(50) == 0 { veio_de } else { proxima_esquina(&mapa, em, veio_de, &mut p.sorte) },
+                    }
                 }
                 // De tempos em tempos alguém diminui e olha para trás, ou para e apalpa o bolso.
                 if p.hesita_em == 0.0 {
@@ -598,30 +642,248 @@ fn mover(
     });
 }
 
-fn reciclar(
+/// As almas da cidade e o corpo que cada uma veste agora, se veste algum.
+#[derive(Resource)]
+pub struct Moradores {
+    pub cidade: Cidade,
+    pub corpo: Vec<Option<Entity>>,
+}
+
+/// Quantas almas a cidade tem.
+const ALMAS: usize = 5000;
+/// Quantas almas se conferem por quadro: a volta inteira leva pouco mais de um segundo.
+const RODIZIO: usize = 80;
+
+/// Calcula os rumos e povoa a cidade de almas, na proporção dos figurinos que existem.
+fn fundar(mut commands: Commands, mapa: Res<Mapa>, elenco: Res<Elenco>, config: Res<Config>) -> Result {
+    let antes = std::time::Instant::now();
+    let rumos = Rumos::novos(&mapa);
+    let tipos: Vec<Tipo> = elenco.figurinos.iter().map(|f| f.tipo).collect();
+    let cidade = Cidade::nova(&rumos, almas::carregar_rotinas()?, &tipos, ALMAS, config.semente.unwrap_or(1865));
+    info!("almas: {} na cidade, {} destinos, em {:?}", cidade.almas.len(), rumos.destinos.len(), antes.elapsed());
+    commands.insert_resource(Moradores { corpo: vec![None; cidade.almas.len()], cidade });
+    commands.insert_resource(rumos);
+    Ok(())
+}
+
+/// Um canto junto à parede perto de uma esquina: onde para quem chegou, e por onde entra.
+fn canto_do(mapa: &Mapa, colisao: &Colisao, no: u32, semente: f32) -> Vec2 {
+    let meio = mapa.nos[no as usize];
+    let rua = mapa.rumo_da_rua(meio);
+    let lado = rua.perp() * if semente.sin() > 0.0 { 1.0 } else { -1.0 };
+    // Cada um no seu pedaço de parede, para não se empilharem.
+    let de = meio + rua * 3.5 * (semente * 2.7).sin();
+    let canto = match colisao.raio_parede(de, lado, 9.0) {
+        Some(parede) => parede - lado * 0.55,
+        None => de + lado * 2.2,
+    };
+    colisao.resolver(canto, RAIO)
+}
+
+/// A partir daqui um vulto que surge é meia dúzia de pontos na tela: ninguém nota.
+const SOME_DE_VISTA: f32 = 140.0;
+
+/// O jogador veria alguém surgir ou sumir neste ponto? Perto demais conta sempre; mais longe,
+/// só se estiver diante dele e sem prédio no meio.
+fn a_vista(colisao: &Colisao, olho: Vec2, frente: Vec2, ponto: Vec2) -> bool {
+    let para = ponto - olho;
+    let d = para.length();
+    d < 25.0 || (d < SOME_DE_VISTA && para.dot(frente) > 0.35 * d && !colisao.tapada(olho, ponto))
+}
+
+/// Dá corpo às almas que estão por perto e tira o de quem foi embora ou entrou em casa. Ninguém
+/// aparece nem some à vista: o corpo nasce atrás da esquina, e quem chega à porta espera o
+/// jogador desviar os olhos. O que sobra de corpos anda ao acaso, para a rua ter o movimento da hora.
+fn habitar(
+    tempo: Res<Time>,
+    relogio: Res<Relogio>,
     mapa: Res<Mapa>,
     colisao: Res<Colisao>,
     atmosfera: Res<Atmosfera>,
+    rumos: Option<Res<Rumos>>,
+    moradores: Option<ResMut<Moradores>>,
     jogador: Single<&Transform, With<Jogador>>,
     mut rodas: ResMut<Rodas>,
-    mut gente: Query<(&mut Pessoa, &mut Transform), Without<Jogador>>,
+    mut gente: Query<(Entity, &mut Pessoa, &mut Transform), Without<Jogador>>,
+    mut vez: Local<usize>,
+    mut estava: Local<Option<Vec2>>,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let centro = jogador.translation.xz();
-    for (mut p, mut transform) in &mut gente {
-        if p.base != Estado::Andando || transform.translation.xz().distance_squared(centro) <= LONGE * LONGE {
+    let (Some(rumos), Some(mut moradores)) = (rumos, moradores) else { return };
+    let _t = cronometrar(Trecho::Multidao);
+    let agora = tempo.elapsed_secs();
+    let (centro, frente) = (jogador.translation.xz(), jogador.forward().xz().normalize_or(Vec2::NEG_Y));
+    let sorte = sorte.get_or_insert_with(|| Sorte::nova(31));
+    // No primeiro quadro, e quando ele chega de coche a outro bairro, ninguém viu nada ainda:
+    // a cidade em volta toma o seu lugar de uma vez.
+    let primeiro = estava.replace(centro).is_none_or(|antes| antes.distance_squared(centro) > 30.0 * 30.0);
+    let escondido = |ponto: Vec2| primeiro || !a_vista(&colisao, centro, frente, ponto);
+    let Moradores { cidade, corpo } = &mut *moradores;
+
+    // Quem foi longe demais sai de cena; quem está fora dela fica à disposição.
+    let (mut livres, mut passantes): (Vec<(Entity, Tipo)>, Vec<(Entity, Tipo, Vec2)>) = (Vec::new(), Vec::new());
+    let (mut rodizio, mut ativos) = (0usize, 0usize);
+    for (entidade, mut p, transform) in &mut gente {
+        if !p.solto {
             continue;
         }
-        let Some(de) = mapa.no_perto(centro, PERTO, LONGE - 30.0, &mut p.sorte) else { continue };
-        p.de = de;
-        p.para = proxima_esquina(&mapa, de, de, &mut p.sorte);
-        p.estado = Estado::Andando;
-        // De madrugada sobra um quarto da gente na rua.
-        p.recolhido = p.semente / TAU < atmosfera.recolhe(0.75);
-        let aqui = mapa.nos[de as usize] + p.desvio;
-        transform.translation = Vec3::new(aqui.x, 0.0, aqui.y);
+        rodizio += 1;
+        let em = transform.translation.xz();
+        let longe = em.distance_squared(centro) > LONGE * LONGE;
+        match p.alma {
+            Some(alma) if longe => {
+                corpo[alma as usize] = None;
+                p.sair(agora);
+                if primeiro {
+                    livres.push((entidade, p.tipo));
+                }
+            }
+            None if !p.recolhido && longe => {
+                p.sair(agora);
+                if primeiro {
+                    livres.push((entidade, p.tipo));
+                }
+            }
+            None if p.recolhido => {
+                // Um instante fora de cena antes de voltar com outra cara: o corpo esculpido é desfeito nesse meio-tempo.
+                if primeiro || agora - p.solto_em > 1.0 {
+                    livres.push((entidade, p.tipo));
+                }
+            }
+            Some(_) => ativos += 1,
+            None => {
+                ativos += 1;
+                passantes.push((entidade, p.tipo, em));
+            }
+        }
     }
-    let sorte = sorte.get_or_insert_with(|| Sorte::nova(31));
+
+    // O rodízio das almas: onde cada uma está agora, e o que isso pede do corpo.
+    let quantas = if primeiro { cidade.almas.len() } else { RODIZIO.min(cidade.almas.len()) };
+    for _ in 0..quantas {
+        let i = *vez % cidade.almas.len();
+        *vez = i + 1;
+        let alma = cidade.almas[i];
+        let onde = cidade.onde(&rumos, &alma, relogio.hora, relogio.dia);
+        let (alvo, entra) = match onde {
+            Paradeiro::Indo { de, para, volta, .. } => (if volta { de } else { para }, false),
+            Paradeiro::Em { destino, dentro, .. } => (destino, dentro),
+        };
+        if let Some(entidade) = corpo[i] {
+            let Ok((_, mut p, transform)) = gente.get_mut(entidade) else {
+                corpo[i] = None;
+                continue;
+            };
+            if p.alma != Some(i as u32) {
+                corpo[i] = None;
+                continue;
+            }
+            // Quem está reagindo a alguma coisa termina primeiro.
+            if !matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Voltando) || p.pendente.is_some() {
+                continue;
+            }
+            p.entra = entra;
+            let em = transform.translation.xz();
+            if p.destino != Some(alvo) {
+                // A agenda mandou para outro lugar: sai de onde está.
+                (p.destino, p.chegou) = (Some(alvo), false);
+                if p.base != Estado::Andando {
+                    let no = mapa.no_junto(em).unwrap_or(p.de);
+                    (p.estado, p.base, p.de) = (Estado::Andando, Estado::Andando, no);
+                    p.para = rumos.rumo(alvo).proximo(&mapa, no);
+                }
+            } else if p.chegou && entra && p.estado == Estado::Roda && escondido(em) {
+                // Chegou à porta e ninguém está olhando: entrou.
+                corpo[i] = None;
+                p.sair(agora);
+            }
+            continue;
+        }
+        if !onde.na_rua() {
+            continue;
+        }
+        let (ponto, a, b) = cidade.ponto(&mapa, &rumos, &onde);
+        if ponto.distance_squared(centro) > (LONGE - 20.0).powi(2) || !escondido(ponto) {
+            continue;
+        }
+        // Um corpo do mesmo tipo: um que esteja fora de cena ou, na falta, o de um passante que ninguém vê.
+        let achado = match livres.iter().position(|&(_, tipo)| tipo == alma.tipo) {
+            Some(k) => Some(livres.swap_remove(k).0),
+            None => passantes.iter().position(|&(_, tipo, em)| tipo == alma.tipo && escondido(em) && (primeiro || em.distance_squared(centro) > 40.0 * 40.0)).map(|k| {
+                ativos -= 1;
+                passantes.swap_remove(k).0
+            }),
+        };
+        let Some((entidade, mut p, mut transform)) = achado.and_then(|e| gente.get_mut(e).ok()) else { continue };
+        // A mesma alma tem sempre a mesma cara, a mesma voz e o mesmo passo: tudo sai da semente dela.
+        let nova = Pessoa::nova(alma.tipo, Sorte::nova(alma.semente as u64), p.encorpado);
+        let velho = std::mem::replace(&mut *p, nova);
+        (p.membros, p.vulto, p.solto) = (velho.membros, velho.vulto, true);
+        (p.alma, p.destino, p.entra, p.velocidade) = (Some(i as u32), Some(alvo), entra, alma.passo);
+        let em = match onde {
+            Paradeiro::Indo { volta, .. } => {
+                (p.de, p.para) = if volta { (b, a) } else { (a, b) };
+                ponto + p.desvio
+            }
+            Paradeiro::Em { destino, .. } => {
+                let no = rumos.no(destino);
+                (p.estado, p.base, p.chegou, p.de, p.para) = (Estado::Roda, Estado::Roda, true, no, no);
+                (p.casa, p.foco) = (canto_do(&mapa, &colisao, no, p.semente), mapa.nos[no as usize]);
+                p.casa
+            }
+        };
+        transform.translation = Vec3::new(em.x, 0.0, em.y);
+        corpo[i] = Some(entidade);
+        ativos += 1;
+    }
+
+    // O movimento da hora: de madrugada sobra um quarto da gente na rua. O que falta para
+    // isso anda ao acaso, e nasce onde ninguém vê.
+    let cabem = (rodizio as f32 * (1.0 - atmosfera.recolhe(0.75))) as usize;
+    let mut novos = 0;
+    while ativos < cabem && (primeiro || novos < 4) {
+        let Some((entidade, _)) = livres.pop() else { break };
+        let Some(de) = (0..3).find_map(|_| mapa.no_perto(centro, 45.0, LONGE - 30.0, sorte).filter(|&no| escondido(mapa.nos[no as usize]))) else { break };
+        let Ok((_, mut p, mut transform)) = gente.get_mut(entidade) else { continue };
+        (p.recolhido, p.estado, p.base, p.destino, p.chegou) = (false, Estado::Andando, Estado::Andando, None, false);
+        (p.de, p.para) = (de, proxima_esquina(&mapa, de, de, &mut p.sorte));
+        let em = mapa.nos[de as usize] + p.desvio;
+        transform.translation = Vec3::new(em.x, 0.0, em.y);
+        (ativos, novos) = (ativos + 1, novos + 1);
+    }
+    // Gente demais para a hora: recolhe, um por quadro, um passante que ninguém vê.
+    let mut sobram = ativos.saturating_sub(cabem + 6);
+    if !primeiro {
+        sobram = sobram.min(1);
+    }
+    for (entidade, _, em) in passantes {
+        if sobram == 0 {
+            break;
+        }
+        if !escondido(em) {
+            continue;
+        }
+        if let Ok((_, mut p, _)) = gente.get_mut(entidade) {
+            p.sair(agora);
+            (sobram, ativos) = (sobram - 1, ativos - 1);
+        }
+    }
+
+    // A feira abre às seis e fecha às oito da noite. O feirante chega e vai embora sem ninguém ver.
+    let aberta = (6.0..20.0).contains(&relogio.hora) && atmosfera.abrigo < 0.8;
+    for &feirante in &rodas.feirantes {
+        if let Ok((_, mut p, transform)) = gente.get_mut(feirante) {
+            if p.recolhido == aberta && p.estado == Estado::Posto && escondido(transform.translation.xz()) {
+                p.recolhido = !aberta;
+            }
+        }
+    }
+
+    if primeiro {
+        info!("almas: {} com corpo às {:.1} h, {ativos} de {rodizio} corpos na rua (cabem {cabem})", corpo.iter().flatten().count(), relogio.hora);
+    }
+
+    // As rodas de conversa que ficaram para trás mudam de esquina.
     for roda in &mut rodas.rodas {
         if roda.centro.distance_squared(centro) <= LONGE * LONGE {
             continue;
@@ -630,7 +892,7 @@ fn reciclar(
         roda.centro = canto;
         let (giro, n) = (sorte.entre(0.0, TAU), roda.gente.len() as f32);
         for (k, &pessoa) in roda.gente.iter().enumerate() {
-            let Ok((mut p, mut transform)) = gente.get_mut(pessoa) else { continue };
+            let Ok((_, mut p, mut transform)) = gente.get_mut(pessoa) else { continue };
             let lugar = canto + Vec2::from_angle(giro + k as f32 / n * TAU) * 0.72;
             (p.estado, p.casa, p.foco) = (Estado::Roda, lugar, canto);
             p.recolhido = p.semente / TAU < atmosfera.recolhe(0.6);

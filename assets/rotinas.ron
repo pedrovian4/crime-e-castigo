@@ -1,0 +1,94 @@
+// O dia de cada tipo de gente. `das` é a hora em que a pessoa sai para aquilo; `chance`, a
+// parte dos dias em que ela faz (sem ele, todos). Muda sem recompilar.
+//
+// O dia do jogo dura 48 minutos, e a pé ninguém vai longe em pouco tempo. Por isso um teste
+// exige pelo menos três horas entre dois compromissos em lugares diferentes.
+//
+// O que se pode fazer: Dormir (casa), Trabalhar (obra, loja ou escola, conforme o tipo), Comer
+// (na rua, onde estava), Beber (taberna), Mercado, Agua, Rezar (igreja), Lojas, Aula, Sentar
+// (praça), e três jeitos de andar por perto: Passear, Ronda e Recado.
+(
+    semana: {
+        Operario: [
+            (das: 5.0, faz: Trabalhar),
+            (das: 12.0, faz: Comer),
+            (das: 13.0, faz: Trabalhar),
+            (das: 19.0, faz: Beber, chance: 0.6),
+            (das: 22.5, faz: Dormir),
+        ],
+        Mercador: [
+            (das: 6.0, faz: Trabalhar),
+            (das: 12.5, faz: Mercado, chance: 0.5),
+            (das: 16.0, faz: Trabalhar),
+            (das: 20.0, faz: Dormir),
+        ],
+        Estudante: [
+            (das: 9.5, faz: Aula),
+            (das: 13.0, faz: Passear),
+            (das: 16.0, faz: Lojas, chance: 0.4),
+            (das: 19.0, faz: Beber, chance: 0.35),
+            (das: 22.0, faz: Passear),
+            (das: 1.5, faz: Dormir),
+        ],
+        Guarda: [
+            (das: 7.0, faz: Ronda),
+            (das: 19.0, faz: Dormir),
+        ],
+        Mulher: [
+            (das: 6.0, faz: Agua),
+            (das: 9.0, faz: Mercado),
+            (das: 12.5, faz: Dormir),
+            (das: 15.5, faz: Agua, chance: 0.6),
+            (das: 18.5, faz: Rezar, chance: 0.4),
+            (das: 21.5, faz: Dormir),
+        ],
+        Senhora: [
+            (das: 11.0, faz: Lojas),
+            (das: 14.5, faz: Sentar, chance: 0.5),
+            (das: 18.0, faz: Dormir),
+        ],
+        Velho: [
+            (das: 8.0, faz: Sentar),
+            (das: 11.5, faz: Rezar, chance: 0.6),
+            (das: 15.0, faz: Sentar, chance: 0.5),
+            (das: 18.0, faz: Dormir),
+        ],
+        Menino: [
+            (das: 7.5, faz: Recado),
+            (das: 12.0, faz: Comer),
+            (das: 13.0, faz: Recado),
+            (das: 17.0, faz: Passear),
+            (das: 21.0, faz: Dormir),
+        ],
+    },
+    // Domingo é outro dia: igreja cheia, obra vazia, taberna mais cedo.
+    domingo: {
+        Operario: [
+            (das: 8.5, faz: Rezar, chance: 0.7),
+            (das: 12.0, faz: Beber, chance: 0.7),
+            (das: 16.0, faz: Passear),
+            (das: 21.0, faz: Dormir),
+        ],
+        Mercador: [
+            (das: 8.5, faz: Rezar),
+            (das: 12.0, faz: Passear),
+            (das: 19.0, faz: Dormir),
+        ],
+        Mulher: [
+            (das: 7.0, faz: Agua),
+            (das: 10.0, faz: Rezar),
+            (das: 13.5, faz: Sentar, chance: 0.6),
+            (das: 20.0, faz: Dormir),
+        ],
+        Senhora: [
+            (das: 9.5, faz: Rezar),
+            (das: 13.0, faz: Sentar),
+            (das: 17.5, faz: Dormir),
+        ],
+        Velho: [
+            (das: 8.5, faz: Rezar),
+            (das: 12.0, faz: Sentar),
+            (das: 17.0, faz: Dormir),
+        ],
+    },
+)
