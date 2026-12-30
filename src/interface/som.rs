@@ -41,6 +41,8 @@ pub fn chave(arquivo: &str, achada: bool) -> String {
 struct Emissor {
     alcance: f32,
     volume: f32,
+    /// É voz de gente: abaixa quando a rua parece parar para ouvir (`paranoia.rs`).
+    gente: bool,
     /// Horas em que toca (início, fim); o fim pode passar da meia-noite.
     horas: (f32, f32),
 }
@@ -119,7 +121,7 @@ fn montar(
     let mut emissor = |chave: &str, variante: usize, em: Option<Vec3>, alcance: f32, volume: f32, horas: (f32, f32)| {
         if let (Some(som), Some(em)) = (banco.um(chave, variante), em) {
             let laco = PlaybackSettings { mode: bevy::audio::PlaybackMode::Loop, paused: true, ..espacial(alcance) };
-            commands.spawn((Emissor { alcance, volume, horas }, AudioPlayer::new(som), laco, Transform::from_translation(em)));
+            commands.spawn((Emissor { alcance, volume, horas, gente: matches!(chave, "multidao" | "taberna") }, AudioPlayer::new(som), laco, Transform::from_translation(em)));
         }
     };
     let feira = lugar("siennaia");
@@ -221,6 +223,7 @@ fn na_hora(hora: f32, (inicio, fim): (f32, f32)) -> bool {
 fn emissores(
     relogio: Res<Relogio>,
     camera: Single<&Transform, With<Camera3d>>,
+    paranoia: Res<crate::jogo::paranoia::Paranoia>,
     mut fontes: Query<(&Emissor, &Transform, &mut SpatialAudioSink)>,
 ) {
     for (emissor, transform, mut saida) in &mut fontes {
@@ -232,6 +235,12 @@ fn emissores(
                 saida.play();
             } else {
                 saida.pause();
+            }
+        }
+        if ouve && emissor.gente {
+            let alvo = emissor.volume * (1.0 - paranoia.abafa);
+            if (saida.volume().to_linear() - alvo).abs() > 0.004 {
+                saida.set_volume(Volume::Linear(alvo));
             }
         }
     }
@@ -254,7 +263,7 @@ fn volume_do_leito(leito: &Leito, noite: f32, clima: &Clima) -> f32 {
     }
 }
 
-fn leitos(tempo: Res<Time>, atmosfera: Res<Atmosfera>, clima: Res<Clima>, opcoes: Res<Opcoes>, mut fundos: Query<(&Leito, &mut AudioSink)>, mut musicas: Query<&mut AudioSink, (With<Musica>, Without<Leito>)>) {
+fn leitos(tempo: Res<Time>, atmosfera: Res<Atmosfera>, clima: Res<Clima>, opcoes: Res<Opcoes>, paranoia: Res<crate::jogo::paranoia::Paranoia>, mut fundos: Query<(&Leito, &mut AudioSink)>, mut musicas: Query<&mut AudioSink, (With<Musica>, Without<Leito>)>) {
     // A música em curso acompanha o volume das opções.
     for mut saida in &mut musicas {
         if (saida.volume().to_linear() - 0.34 * opcoes.musica).abs() > 0.004 {
@@ -263,7 +272,9 @@ fn leitos(tempo: Res<Time>, atmosfera: Res<Atmosfera>, clima: Res<Clima>, opcoes
     }
     let passo = (tempo.delta_secs() * 0.5).min(1.0);
     for (leito, mut saida) in &mut fundos {
-        let alvo = volume_do_leito(leito, atmosfera.noite, &clima) * opcoes.ambiente;
+        // A cidade de dia é feita de gente: é ela que abaixa quando ele para.
+        let abafa = if matches!(leito, Leito::Dia) { 1.0 - paranoia.abafa } else { 1.0 };
+        let alvo = volume_do_leito(leito, atmosfera.noite, &clima) * opcoes.ambiente * abafa;
         let atual = saida.volume().to_linear();
         if (alvo - atual).abs() > 0.004 {
             saida.set_volume(Volume::Linear(atual + (alvo - atual) * passo));

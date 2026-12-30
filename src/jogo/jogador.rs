@@ -435,7 +435,9 @@ fn mover(
     let tremor = ((30.0 - vida.consciencia) / 30.0).max(0.0) * 0.012 * (t * 23.0).sin() * opcoes.consciencia() * opcoes.tremor;
     // O que pesa na mão direita puxa esse ombro, e o horizonte pende com ele.
     let pende = -0.0055 * jogador.carga.min(2.0);
-    jogador.rolo = (t * 1.1).sin() * 0.06 * (vida.embriaguez / 60.0).min(1.0) * opcoes.tremor.max(0.3) + tremor + pende;
+    // A cabeça cheia respira com o coração: três décimos de grau, que só se nota parado.
+    let respira = 0.0052 * crate::jogo::paranoia::nivel(vida.consciencia) * (t * 5.0).sin() * opcoes.consciencia();
+    jogador.rolo = (t * 1.1).sin() * 0.06 * (vida.embriaguez / 60.0).min(1.0) * opcoes.tremor.max(0.3) + tremor + pende + respira;
 
     *transform = jogador.de_pe();
 }

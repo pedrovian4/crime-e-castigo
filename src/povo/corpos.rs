@@ -30,7 +30,7 @@ use crate::{
     jogo::jogador::Jogador,
     medicao::{Trecho, cronometrar},
     povo::multidao::{DETALHE, Pessoa, VULTO_ATE},
-    povo::olhar::{Cena as Vista, rumo_de},
+    povo::olhar::{Cena as Vista, Fita, rumo_de},
     povo::rosto::{Alvos, Cara, Genio, Rosto, duracao},
     jogo::vida::{Fala, Fase, Susto},
 };
@@ -181,6 +181,8 @@ pub struct Corpo {
     rosto: Rosto,
     /// Alguém fala por perto, ou houve um barulho: onde e até quando interessa.
     chamado: Option<(Vec3, f32)>,
+    /// A última vez em que o rosto foi animado.
+    visto: f32,
 }
 
 /// O que o corpo lembra de um quadro para o outro para andar como gente: para onde ia, quanto
@@ -622,7 +624,7 @@ fn encarnar(
                 let base = Transform::from_rotation(meia_volta * molde.esqueleto.acerto).with_scale(Vec3::splat(pessoa.porte));
                 let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
                 let ciclo = pessoa.figura as f32 * 0.137;
-                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, andar: Andar::default(), gestual: Gestual::default(), jeito: Jeito::do_tipo(pessoa.tipo).variado(pessoa.semente), rosto: Rosto::novo(pessoa.semente, Genio::da_rua(pessoa.semente)), chamado: None });
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, andar: Andar::default(), gestual: Gestual::default(), jeito: Jeito::do_tipo(pessoa.tipo).variado(pessoa.semente), rosto: Rosto::novo(pessoa.semente, Genio::da_rua(pessoa.semente)), chamado: None, visto: -9.0 });
                 ensombrar(&mut commands, pessoa.vulto, VULTO_ATE);
                 novos += 1;
             }
@@ -649,7 +651,7 @@ fn encarnar(
                 let semente = boleeiro.figura as f32 * 1.7;
                 let base = Transform::from_xyz(0.0, -molde.esqueleto.assento(), 0.0).with_rotation(meia_volta * molde.esqueleto.acerto);
                 let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
-                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, andar: Andar::default(), gestual: Gestual::default(), jeito: Jeito::NEUTRO, rosto: Rosto::novo(semente, Genio::da_rua(semente)), chamado: None });
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, andar: Andar::default(), gestual: Gestual::default(), jeito: Jeito::NEUTRO, rosto: Rosto::novo(semente, Genio::da_rua(semente)), chamado: None, visto: -9.0 });
                 ensombrar(&mut commands, boleeiro.vulto, DETALHE);
                 novos += 1;
             }
@@ -750,7 +752,7 @@ impl Corpo {
     /// Avança o olhar e, com a malha completa à vista, a expressão. Devolve guinada e arfagem da
     /// cabeça. `olhos` é onde estão os olhos desta pessoa, `giro` para onde o corpo dela aponta e
     /// `aqui` os olhos do jogador.
-    fn encarar(&mut self, alvos: &Alvos, olhos: Vec3, giro: Quat, aqui: Vec3, comigo: bool, cara: Cara, rostos: &mut Query<&mut MorphWeights>, agora: f32, dt: f32) -> Vec2 {
+    fn encarar(&mut self, alvos: &Alvos, olhos: Vec3, giro: Quat, aqui: Vec3, (comigo, fita): (bool, Fita), cara: Cara, rostos: &mut Query<&mut MorphWeights>, agora: f32, dt: f32) -> Vec2 {
         let avesso = giro.inverse();
         self.chamado = self.chamado.filter(|&(_, ate)| agora < ate);
         let ate_mim = aqui - olhos;
@@ -761,8 +763,13 @@ impl Corpo {
             falando: self.rosto.dizendo(agora),
             chamado: self.chamado.map(|(onde, _)| rumo_de(avesso * (onde - olhos))),
             andando: self.rapidez > 0.3,
+            fita,
         };
         self.rosto.olhar_para(&vista, agora, dt);
+        // Quem volta ao quadro já está olhando para onde olhava.
+        if agora - std::mem::replace(&mut self.visto, agora) > 0.3 {
+            self.rosto.olhar.assentar(&vista);
+        }
         if ate_mim.length_squared() < (PERTO + 1.0).powi(2) && let Ok(mut pesos) = rostos.get_mut(self.raiz) {
             self.rosto.expressar(pesos.weights_mut(), alvos, cara, agora, dt);
         }
@@ -818,7 +825,7 @@ fn animar(
             continue;
         }
         let olhos = transform.translation + Vec3::Y * (esqueleto.altura + OLHOS) * pessoa.porte;
-        let cabeca = corpo.encarar(alvos, olhos, transform.rotation, aqui, postura.comigo, postura.cara, &mut rostos, agora, dt);
+        let cabeca = corpo.encarar(alvos, olhos, transform.rotation, aqui, (postura.comigo, pessoa.fitando(agora)), postura.cara, &mut rostos, agora, dt);
         let falando = postura.parado && corpo.rosto.dizendo(agora);
         let aceno = if falando { (agora * 6.0 + postura.semente).sin() * 0.05 } else { 0.0 };
 
@@ -839,7 +846,8 @@ fn animar(
             // Quem sente a mão no bolso vira a cabeça para o lado dele: pouco, depois mais.
             // Na curva a cabeça vai na frente do corpo.
             olhar: cabeca.x - if pessoa.sente >= 0.75 { 1.0 } else if pessoa.sente >= 0.3 { 0.5 } else { 0.0 } + (0.3 * andar.curva).clamp(-0.4, 0.4) * (corpo.rapidez / 0.8).min(1.0) + espia,
-            aceno: aceno - cabeca.y + 0.25 * apalpa,
+            // O queixo que aponta: sobe e desce em meio segundo.
+            aceno: aceno - cabeca.y + 0.25 * apalpa - 0.16 * (((agora - pessoa.queixo) / 0.5).clamp(0.0, 1.0) * PI).sin(),
             sentado: false,
             no_lugar: andar.no_lugar,
             bolso: ((pessoa.sente - 0.75) / 0.15).clamp(0.0, 1.0).max(apalpa),
@@ -881,7 +889,7 @@ fn animar(
         }
         let semente = boleeiro.figura as f32 * 1.7;
         let olhos = transform.translation() + Vec3::Y * (esqueleto.altura - esqueleto.assento() + OLHOS);
-        let cabeca = corpo.encarar(alvos, olhos, transform.rotation(), aqui, false, Cara::default(), &mut rostos, agora, dt);
+        let cabeca = corpo.encarar(alvos, olhos, transform.rotation(), aqui, (false, Fita::Nada), Cara::default(), &mut rostos, agora, dt);
         let falando = agora < boleeiro.gesto;
         let animo = Animo {
             rapidez: corpo.rapidez,

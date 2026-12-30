@@ -28,6 +28,20 @@ pub struct Cena {
     /// Alguém fala por perto, ou houve um barulho: para onde virar.
     pub chamado: Option<Vec2>,
     pub andando: bool,
+    /// Prende os olhos no jogador sem estar em conversa com ele.
+    pub fita: Fita,
+}
+
+/// O quanto alguém prende os olhos no jogador. Quem desconfia de verdade e quem só existe na
+/// cabeça dele passam por aqui do mesmo jeito: pela animação não se distingue um do outro.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Fita {
+    #[default]
+    Nada,
+    /// Só os olhos acompanham; a cabeça fica onde estava.
+    Olhos,
+    /// Encara, de cabeça virada. Se ele já passou, olha por cima do ombro.
+    Encara,
 }
 
 /// O jeito de olhar de cada um.
@@ -65,6 +79,7 @@ pub struct Olhar {
     /// Até quando não volta a fitar o jogador, depois de ter desviado.
     esquiva: f32,
     chamavam: bool,
+    fitava: Fita,
     olha: Vec2,
     cabeca: Vec2,
     giro: Vec2,
@@ -80,6 +95,7 @@ impl Olhar {
             ate: 0.0,
             esquiva: 0.0,
             chamavam: false,
+            fitava: Fita::Nada,
             olha: Vec2::ZERO,
             cabeca: Vec2::ZERO,
             giro: Vec2::ZERO,
@@ -102,8 +118,15 @@ impl Olhar {
         let chamado_novo = cena.chamado.is_some() && !self.chamavam;
         self.chamavam = cena.chamado.is_some();
         let perdeu = self.alvo == Alvo::Chamado && cena.chamado.is_none();
+        // Começar a fitar e deixar de fitar são saltos: ninguém termina a fixação antiga antes.
+        let mudou = cena.fita != self.fitava;
+        if mudou && cena.fita == Fita::Nada {
+            // Quem desviou não volta a olhar logo em seguida.
+            self.esquiva = agora + self.sorte.entre(3.0, 6.0);
+        }
+        self.fitava = cena.fita;
         let mut piscou = false;
-        if agora >= self.ate || chamado_novo || perdeu {
+        if agora >= self.ate || chamado_novo || perdeu || mudou {
             let (alvo, dura) = self.escolher(cena, modos, agora);
             self.de = self.olha;
             self.alvo = alvo;
@@ -116,10 +139,7 @@ impl Olhar {
         let feito = ((agora - self.salto.0) / self.salto.1.max(1e-3)).clamp(0.0, 1.0);
         self.olha = self.de.lerp(self.direcao(cena), feito * feito * (3.0 - 2.0 * feito));
 
-        // A cabeça só cobre o que o olho não alcança com conforto; para fitar alguém, vira-se de frente.
-        let conforto = if matches!(self.alvo, Alvo::Solto(_)) || !cena.comigo && self.alvo != Alvo::Chamado { 0.24 } else { 0.06 };
-        let sobra = self.olha - self.olha.clamp(Vec2::splat(-conforto), Vec2::splat(conforto));
-        let quer = Vec2::new(sobra.x.clamp(-CABECA_LADO, CABECA_LADO), sobra.y.clamp(-CABECA_ALTO, CABECA_ALTO));
+        let quer = self.pescoco(cena);
         // Mola sem balanço, resolvida exata para não estourar em quadro longo.
         const RIGOR: f32 = 9.0;
         let (falta, amortece) = (self.cabeca - quer, (-RIGOR * dt).exp());
@@ -127,6 +147,29 @@ impl Olhar {
         self.cabeca = quer + (falta + puxa) * amortece;
         self.giro = (self.giro - puxa * RIGOR) * amortece;
         piscou
+    }
+
+    /// Para onde a cabeça quer ir. Ela só cobre o que o olho não alcança com conforto; para
+    /// fitar alguém, vira-se de frente; e quem apenas notou segue só com os olhos.
+    fn pescoco(&self, cena: &Cena) -> Vec2 {
+        let no_jogador = matches!(self.alvo, Alvo::Jogador(_));
+        let conforto = if no_jogador && !cena.comigo && cena.fita == Fita::Olhos {
+            0.46
+        } else if matches!(self.alvo, Alvo::Solto(_)) || !(cena.comigo || cena.fita == Fita::Encara) && self.alvo != Alvo::Chamado {
+            0.24
+        } else {
+            0.06
+        };
+        let sobra = self.olha - self.olha.clamp(Vec2::splat(-conforto), Vec2::splat(conforto));
+        Vec2::new(sobra.x.clamp(-CABECA_LADO, CABECA_LADO), sobra.y.clamp(-CABECA_ALTO, CABECA_ALTO))
+    }
+
+    /// Depois de um tempo sem ninguém ver, não há de onde vir: olhos e cabeça já estão onde
+    /// estariam. Sem isto, quem volta ao quadro chega virando a cabeça de um ponto antigo.
+    pub fn assentar(&mut self, cena: &Cena) {
+        self.olha = self.direcao(cena);
+        (self.de, self.salto.1) = (self.olha, 1e-3);
+        (self.cabeca, self.giro) = (self.pescoco(cena), Vec2::ZERO);
     }
 
     fn direcao(&self, cena: &Cena) -> Vec2 {
@@ -156,6 +199,16 @@ impl Olhar {
                 cena.jogador + Vec2::new(lado * s.entre(0.2, 0.45), s.entre(-0.12, 0.14))
             };
             return (Alvo::Solto(para), s.entre(0.4, 1.1));
+        }
+        if cena.fita != Fita::Nada {
+            if a_vista {
+                return (feicao(s, cena), s.entre(0.5, 1.1));
+            }
+            if cena.fita == Fita::Encara {
+                // Ele já passou: olha por cima do ombro, até onde o pescoço dá.
+                let lado = if cena.jogador.x >= 0.0 { 1.0 } else { -1.0 };
+                return (Alvo::Solto(Vec2::new(lado * (CABECA_LADO + OLHO_LADO - 0.08), -0.06)), s.entre(0.6, 1.2));
+            }
         }
         if cena.chamado.is_some_and(|c| c.x.abs() < CABECA_LADO + OLHO_LADO) && s.entre(0.0, 1.0) < 0.78 {
             return (Alvo::Chamado, s.entre(0.6, 1.6));
@@ -275,6 +328,33 @@ mod testes {
         assert!((0.6..0.82).contains(&ouvindo), "ouvindo {ouvindo}");
         assert!((0.35..0.6).contains(&falando), "falando {falando}");
         assert!((0.02..0.25).contains(&estranho), "estranho {estranho}");
+    }
+
+    #[test]
+    fn quem_fita_sustenta_o_olhar_e_quem_ja_passou_olha_por_cima_do_ombro() {
+        // Um estranho a quatro metros: de relance. Com `fita`, quase o tempo todo.
+        let fitando = encarando(Cena { jogador: Vec2::ZERO, distancia: 4.0, fita: Fita::Encara, ..default() });
+        assert!(fitando > 0.9, "fitando {fitando}");
+        // Só com os olhos: a cabeça não vira para quem está a 25 graus.
+        let mut o = Olhar::novo(4);
+        let de_lado = Cena { jogador: Vec2::new(0.44, 0.0), distancia: 4.0, fita: Fita::Olhos, ..default() };
+        for quadro in 0..90 {
+            o.mover(&de_lado, Modos::default(), quadro as f32 * DT, DT);
+        }
+        assert!(o.cabeca.x.abs() < 0.03 && (o.olho().x - 0.44).abs() < 0.06, "cabeça {} olho {}", o.cabeca.x, o.olho().x);
+        // O jogador às costas, à esquerda: a cabeça vai ao limite desse lado.
+        let mut o = Olhar::novo(5);
+        let as_costas = Cena { jogador: Vec2::new(2.6, 0.0), distancia: 5.0, andando: true, fita: Fita::Encara, ..default() };
+        o.mover(&as_costas, Modos::default(), 0.0, DT);
+        o.assentar(&as_costas);
+        assert!(o.cabeca.x > CABECA_LADO - 0.01, "cabeça em {}", o.cabeca.x);
+        // Deixou de fitar: a cabeça volta em menos de meio segundo, e não torna a olhar logo.
+        let solto = Cena { fita: Fita::Nada, ..as_costas };
+        for quadro in 1..=30 {
+            o.mover(&solto, Modos::default(), quadro as f32 * DT, DT);
+        }
+        assert!(o.cabeca.x < 0.6, "ainda virada: {}", o.cabeca.x);
+        assert!(o.esquiva > 3.0);
     }
 
     #[test]

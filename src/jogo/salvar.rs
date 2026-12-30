@@ -84,7 +84,7 @@ fn pasta_de_dados() -> Option<PathBuf> {
 pub fn plugin(app: &mut App) {
     let config = app.world().resource::<Config>();
     // Partida de teste (roteiro, capítulo, lugar pedido) não toca na vida de ninguém.
-    let de_teste = config.roteirizado() || config.capitulo.is_some() || config.aqui.is_some() || config.em.is_some();
+    let de_teste = config.roteirizado() || config.capitulo.is_some() || config.aqui.is_some() || config.em.is_some() || config.consciencia.is_some();
     let caminho = match &config.salvo {
         Some(caminho) => Some(PathBuf::from(caminho)),
         None if de_teste => None,

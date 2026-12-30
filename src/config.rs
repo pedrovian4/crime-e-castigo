@@ -36,7 +36,10 @@ Uso: crime-e-castigo [opções]
   --mao PECA      começa com uma peça na mão: maca, pao, repolho, garrafa, pedra,
                   machado, moeda ou peixe
   --capitulo ID   abre a história num evento de assets/eventos.ron, com tudo o que vem
-                  antes dado por acontecido (ex.: machado, crime, porfiri_1, contar, acusacao)";
+                  antes dado por acontecido (ex.: machado, crime, porfiri_1, contar, acusacao)
+  --consciencia N começa com a consciência em N (0 a 100), para ensaiar a paranoia
+  --truques LISTA põe em cena truques da paranoia, instante:nome separados por vírgula, com os
+                  nomes olhar, costas, silencio, cochicho, passos e praca (ex.: 20:olhar,35:praca)";
 
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct Config {
@@ -87,6 +90,10 @@ pub struct Config {
     pub nova: bool,
     /// Evento em que a história começa; os anteriores contam como acontecidos.
     pub capitulo: Option<String>,
+    /// Com quanta consciência a vida começa, de 0 a 100, para ensaiar o que ela muda.
+    pub consciencia: Option<f32>,
+    /// Truques da paranoia postos em cena à força: o instante e o nome.
+    pub truques: Vec<(f32, String)>,
 }
 
 impl Default for Config {
@@ -121,6 +128,8 @@ impl Default for Config {
             salvo: None,
             nova: false,
             capitulo: None,
+            consciencia: None,
+            truques: Vec::new(),
         }
     }
 }
@@ -217,6 +226,13 @@ impl Config {
                     c.mao = Some(nome);
                 }
                 "--capitulo" => c.capitulo = Some(args.next().ok_or("--capitulo precisa do id de um evento de assets/eventos.ron")?),
+                "--consciencia" => c.consciencia = Some(args.next().and_then(|v| v.parse().ok()).filter(|c| (0.0..=100.0).contains(c)).ok_or("--consciencia precisa de um número de 0 a 100")?),
+                "--truques" => {
+                    for item in args.next().ok_or("--truques precisa de instante:nome")?.split(',') {
+                        let par = item.split_once(':').and_then(|(quando, nome)| Some((quando.parse().ok()?, nome.to_string())));
+                        c.truques.push(par.ok_or(format!("--truques: não entendi {item}"))?);
+                    }
+                }
                 "--ajuda" | "--help" => return Err(AJUDA.into()),
                 outro => return Err(format!("opção desconhecida: {outro}\n\n{AJUDA}")),
             }

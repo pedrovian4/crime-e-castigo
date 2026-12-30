@@ -9,6 +9,7 @@ pub mod eventos;
 pub mod furto;
 pub mod impacto;
 pub mod jogador;
+pub mod paranoia;
 pub mod salvar;
 pub mod sinais;
 pub mod vida;

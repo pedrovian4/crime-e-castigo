@@ -11,6 +11,7 @@ use crate::{
     config::Config,
     povo::corpos::{Corpos, mirada},
     povo::marcha::{self, GradeDeGente, Vizinho},
+    povo::olhar::Fita,
     povo::sentidos::{self, Conduta, Ocasiao, Pes, Reacao, Reacoes},
     medicao::{Trecho, cronometrar},
     povo::rosto::Cara,
@@ -118,6 +119,10 @@ pub struct Pessoa {
     pub(crate) certo_ate: f32,
     /// O que vai fazer daqui a um instante: ninguém reage no mesmo quadro em que vê.
     pub(crate) pendente: Option<Pendente>,
+    /// Encara o jogador desde quando e até quando, sem que isso queira dizer nada (`paranoia.rs`).
+    pub fita: (f32, f32),
+    /// Quando aponta o jogador com o queixo.
+    pub queixo: f32,
 }
 
 /// Uma reação a caminho: entre entender e agir passa um tempo, diferente para cada um.
@@ -165,6 +170,79 @@ pub struct Postura {
 }
 
 impl Pessoa {
+    /// Alguém que anda, recém-chegado à rua. `encorpado`: tem corpo esculpido para mostrar de perto.
+    pub(crate) fn nova(tipo: Tipo, mut sorte: Sorte, encorpado: bool) -> Self {
+        Pessoa {
+            tipo,
+            encorpado,
+            vulto: Entity::PLACEHOLDER,
+            figura: sorte.ate(1 << 20) as u32,
+            porte: sorte.entre(0.95, 1.05),
+            aponta: None,
+            limpo: false,
+            sente: 0.0,
+            enganado: false,
+            vitrine: Vec2::ZERO,
+            distraido: 0.0,
+            vel: Vec2::ZERO,
+            lado: (0, 0.0),
+            travado: 0.0,
+            fura_ate: 0.0,
+            hesita_em: 0.0,
+            espia_ate: 0.0,
+            apalpa: (0.0, 0.0),
+            suspeita: 0.0,
+            certo_ate: 0.0,
+            pendente: None,
+            fita: (0.0, 0.0),
+            queixo: -9.0,
+            voz: voz_de(tipo, &mut sorte),
+            de: 0,
+            para: 0,
+            desvio: Vec2::new(sorte.entre(0.9, 2.1), sorte.entre(0.9, 2.1)) * Vec2::new(if sorte.ate(2) == 0 { 1.0 } else { -1.0 }, if sorte.ate(2) == 0 { 1.0 } else { -1.0 }),
+            // Cada um anda no passo que a perna pede, um pouco mais ou um pouco menos conforme o gênio.
+            velocidade: tipo.passo_de_conforto() * sorte.entre(0.85, 1.22),
+            semente: sorte.entre(0.0, TAU),
+            sorte,
+            estado: Estado::Andando,
+            base: Estado::Andando,
+            ate: 0.0,
+            depois: Estado::Andando,
+            foco: Vec2::ZERO,
+            impulso: Vec2::ZERO,
+            casa: Vec2::ZERO,
+            fase: 0.0,
+            passo: 0.0,
+            gesto: 0.0,
+            calado: 0.0,
+            recolhido: false,
+            membros: [Entity::PLACEHOLDER; 10],
+        }
+    }
+
+    /// Para os testes de outros módulos: um operário qualquer, e o mesmo posto numa roda.
+    #[cfg(test)]
+    pub(crate) fn de_teste(semente: u64) -> Self {
+        Self::nova(Tipo::Operario, Sorte::nova(semente + 1), false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn em_roda(&mut self) {
+        (self.estado, self.base) = (Estado::Roda, Estado::Roda);
+    }
+
+    /// O quanto prende os olhos no jogador agora. Quem notou segue com os olhos; quem desconfia
+    /// encara. O olhar que só existe na cabeça dele entra pela mesma porta.
+    pub fn fitando(&self, agora: f32) -> Fita {
+        if self.suspeita >= 0.5 || (agora >= self.fita.0 && agora < self.fita.1) {
+            Fita::Encara
+        } else if self.suspeita >= 0.2 {
+            Fita::Olhos
+        } else {
+            Fita::Nada
+        }
+    }
+
     pub(crate) fn repouso(&self) -> Estado {
         if self.base == Estado::Andando { Estado::Andando } else { Estado::Voltando }
     }
@@ -181,8 +259,7 @@ impl Pessoa {
             _ if self.suspeita >= 0.5 => Cara { desprezo: 0.5, raiva: 0.25 * self.suspeita, ..default() },
             _ => Cara::default(),
         };
-        // Quem notou o jogador já o acompanha com os olhos, antes de virar a cabeça.
-        let comigo = matches!(self.estado, Estado::Atendendo | Estado::Advertindo) || self.suspeita >= 0.2;
+        let comigo = matches!(self.estado, Estado::Atendendo | Estado::Advertindo);
         Postura { tonto: self.estado == Estado::Cambaleando, parado, comigo, cara, semente: self.semente }
     }
 
@@ -320,50 +397,7 @@ fn povoar(
     mut rodas: ResMut<Rodas>,
 ) {
     let centro = camera.translation.xz();
-    let nova = |tipo: Tipo, mut sorte: Sorte| Pessoa {
-        tipo,
-        encorpado: corpos.previsto(tipo),
-        vulto: Entity::PLACEHOLDER,
-        figura: sorte.ate(1 << 20) as u32,
-        porte: sorte.entre(0.95, 1.05),
-        aponta: None,
-        limpo: false,
-        sente: 0.0,
-        enganado: false,
-        vitrine: Vec2::ZERO,
-        distraido: 0.0,
-        vel: Vec2::ZERO,
-        lado: (0, 0.0),
-        travado: 0.0,
-        fura_ate: 0.0,
-        hesita_em: 0.0,
-        espia_ate: 0.0,
-        apalpa: (0.0, 0.0),
-        suspeita: 0.0,
-        certo_ate: 0.0,
-        pendente: None,
-        voz: voz_de(tipo, &mut sorte),
-        de: 0,
-        para: 0,
-        desvio: Vec2::new(sorte.entre(0.9, 2.1), sorte.entre(0.9, 2.1)) * Vec2::new(if sorte.ate(2) == 0 { 1.0 } else { -1.0 }, if sorte.ate(2) == 0 { 1.0 } else { -1.0 }),
-        // Cada um anda no passo que a perna pede, um pouco mais ou um pouco menos conforme o gênio.
-        velocidade: tipo.passo_de_conforto() * sorte.entre(0.85, 1.22),
-        semente: sorte.entre(0.0, TAU),
-        sorte,
-        estado: Estado::Andando,
-        base: Estado::Andando,
-        ate: 0.0,
-        depois: Estado::Andando,
-        foco: Vec2::ZERO,
-        impulso: Vec2::ZERO,
-        casa: Vec2::ZERO,
-        fase: 0.0,
-        passo: 0.0,
-        gesto: 0.0,
-        calado: 0.0,
-        recolhido: false,
-        membros: [Entity::PLACEHOLDER; 10],
-    };
+    let nova = |tipo: Tipo, sorte: Sorte| Pessoa::nova(tipo, sorte, corpos.previsto(tipo));
     let figurinos = &elenco.figurinos;
     let mut sorteio = Sorte::nova(77);
 
@@ -1039,6 +1073,11 @@ fn prosear(
         let Ok((mut p, t)) = gente.get_mut(vez) else { continue };
         if p.estado != Estado::Roda || p.recolhido {
             roda.proxima = agora + 2.0;
+            continue;
+        }
+        // Quem se calou segura a roda inteira: a conversa espera por ele.
+        if agora < p.calado {
+            roda.proxima = p.calado + 0.6;
             continue;
         }
         let texto = &conversa[roda.linha];

@@ -121,6 +121,13 @@ pub struct Personagem {
     corpo: Option<Corpo>,
 }
 
+impl Personagem {
+    /// Quem é, pelo nome da ficha.
+    pub fn id(&self) -> &'static str {
+        FICHAS[self.ficha].id
+    }
+}
+
 pub fn plugin(app: &mut App) {
     app.add_systems(Update, expor.run_if(|config: Res<Config>| config.expoe_elenco()).before(escalar).after(Fase::Historia));
     app.add_systems(Update, (escalar, encarnar, animar).chain().after(Fase::Historia));
