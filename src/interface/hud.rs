@@ -9,7 +9,7 @@ use crate::{
     jogo::conversa::Conversa,
     config::Config,
     interface::entrada::{Acao, Intencao},
-    jogo::eventos::Historia,
+    jogo::eventos::{Historia, Legenda},
     jogo::jogador::{Jogador, MoverJogador, Passo},
     atmosfera::luz::Relogio,
     mundo::mapa::Mapa,
@@ -117,6 +117,7 @@ fn montar(
             TextColor(cor),
             TextShadow { offset: Vec2::splat(1.5), color: Color::srgba(0.0, 0.0, 0.0, 0.85) },
             TextLayout::justify(alinhar),
+            BackgroundColor(Color::NONE),
         )
     };
     let (papel, palido, fala) = (Color::srgb(0.98, 0.95, 0.88), Color::srgba(0.98, 0.95, 0.88, 0.72), Color::srgb(1.0, 0.86, 0.58));
@@ -180,10 +181,10 @@ fn atualizar(
     vida: Res<Vida>,
     (dicas, conversa, fim, config, maos, opcoes): (Res<Dicas>, Res<Conversa>, Res<Fim>, Res<Config>, Res<crate::jogo::eu::Maos>, Res<crate::interface::opcoes::Opcoes>),
     jogador: Single<(&Jogador, &Transform)>,
-    mut historia: ResMut<Historia>,
+    (mut historia, mut lidas): (ResMut<Historia>, ResMut<crate::interface::pausa::Lidas>),
     mut falas: MessageReader<Fala>,
     mut notas: MessageWriter<Nota>,
-    mut textos: Query<(&Painel, &mut Text)>,
+    mut textos: Query<(&Painel, &mut Text, &mut TextFont, &mut BackgroundColor)>,
     mut cortina: Single<&mut Node, With<Cortina>>,
     mut pensamento: Local<Option<(String, f32)>>,
     mut fala: Local<Option<(String, f32, bool)>>,
@@ -199,10 +200,16 @@ fn atualizar(
         }
     }
     if pensamento.as_ref().is_none_or(|(_, ate)| agora >= *ate || adiante) {
-        *pensamento = historia.pensamentos.pop_front().map(|frase| {
-            let duracao = 2.5 + frase.chars().count() as f32 * 0.05;
-            (frase, agora + duracao)
-        });
+        *pensamento = match historia.proxima(aqui.xz(), agora) {
+            Legenda::Nada => None,
+            // Quem saiu de perto vê só as reticências: a fala espera por ele.
+            Legenda::Espera => Some(("...".into(), agora + 0.4)),
+            Legenda::Frase(frase) => {
+                let duracao = 2.5 + frase.chars().count() as f32 * 0.05;
+                lidas.guardar(&frase);
+                Some((frase, agora + duracao))
+            }
+        };
     }
     // A história espera a legenda sair da tela antes de abrir uma escolha, e o elenco sabe
     // por ela quem está falando.
@@ -220,7 +227,11 @@ fn atualizar(
             continue;
         }
         let duracao = 2.2 + dita.texto.chars().count() as f32 * 0.05;
-        *fala = Some((format!("{}: {}", dita.quem, dita.texto), agora + duracao, dita.direta));
+        let linha = format!("{}: {}", dita.quem, dita.texto);
+        if dita.direta {
+            lidas.guardar(&linha);
+        }
+        *fala = Some((linha, agora + duracao, dita.direta));
     }
     let lugar = mapa
         .lugares
@@ -237,7 +248,22 @@ fn atualizar(
     let (agir, outra, voltar) = (intencao.rotulo(Acao::Interagir), intencao.rotulo(Acao::Alternativa), intencao.rotulo(Acao::Voltar));
     // No teclado as respostas têm número; no controle, escolhe-se com o direcional.
     let escolher = if intencao.usando_controle { format!("[direcional] escolher   [{agir}]") } else { "[1-7]".to_string() };
-    for (painel, mut texto) in &mut textos {
+    for (painel, mut texto, mut letra, mut fundo) in &mut textos {
+        // A legenda tem o tamanho que as opções pedem, e uma faixa escura atrás para quem precisa.
+        if let Some(base) = match painel {
+            Painel::Fala => Some(21.0),
+            Painel::Pensamento => Some(24.0),
+            _ => None,
+        } {
+            let tamanho = FontSize::Px(base * opcoes.legenda);
+            if letra.font_size != tamanho {
+                letra.font_size = tamanho;
+            }
+            let faixa = if opcoes.fundo_da_legenda && !texto.0.is_empty() { 0.62 } else { 0.0 };
+            if fundo.0.alpha() != faixa {
+                fundo.0 = Color::srgba(0.03, 0.03, 0.03, faixa);
+            }
+        }
         let novo = match painel {
             Painel::Fim => match &fim.0 {
                 Some(como) => format!("{como}\n\nVida {} encerrada no dia {}.\n\n[{}]  Recomeçar", vida.vida_numero, relogio.dia, agir),
@@ -274,7 +300,7 @@ fn atualizar(
             }
             Painel::Fala => fala.as_ref().map(|(f, ..)| f.clone()).unwrap_or_default(),
             Painel::Pensamento => pensamento.as_ref().map(|(f, _)| f.clone()).unwrap_or_default(),
-            Painel::Pausa if tempo.is_paused() => "Pausado".into(),
+            // A pausa tem tela própria (`pausa.rs`).
             Painel::Pausa => String::new(),
             Painel::Estado => {
                 let estado = vida.estado();

@@ -201,7 +201,7 @@ impl Config {
                         let angulo = |prefixo: &str| nome.strip_prefix(prefixo).is_some_and(|g| g.parse::<f32>().is_ok());
                         let segurado = matches!(nome, "w" | "a" | "s" | "d" | "correr" | "devagar") || angulo("gira") || angulo("mira");
                         dura.is_none_or(|d| d.parse::<f32>().is_ok_and(|d| d > 0.0))
-                            && (Acao::do_roteiro(nome).is_some() || (dura.is_none() && matches!(nome.parse::<usize>(), Ok(1..=7))) || (dura.is_some() && segurado))
+                            && (Acao::do_roteiro(nome).is_some() || (dura.is_none() && (nome == "pausa" || matches!(nome.parse::<usize>(), Ok(1..=7)))) || (dura.is_some() && segurado))
                     };
                     for item in args.next().ok_or("--toques precisa de instante:botão")?.split(',') {
                         let toque = item.split_once(':').and_then(|(quando, botao)| Some((quando.parse().ok()?, botao.to_string()))).filter(|(_, b)| conhecido(b));

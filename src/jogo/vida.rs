@@ -148,6 +148,8 @@ pub struct Vida {
     pub vida_numero: u32,
     /// Furtos limpos nesta vida: depois do quinto ele para de comentar.
     pub furtos: u32,
+    /// Os lugares aonde já se chegou a pé: para eles existe o "ir até lá".
+    pub conhecidos: Vec<String>,
 }
 
 impl Default for Vida {
@@ -176,6 +178,7 @@ impl Default for Vida {
             pular: 0.0,
             vida_numero: 1,
             furtos: 0,
+            conhecidos: vec!["stoliarny".into()],
         }
     }
 }
@@ -480,7 +483,7 @@ pub fn plugin(app: &mut App) {
             Update,
             (
                 limpar_dicas.after(MoverJogador).before(Fase::Historia),
-                agir.in_set(Fase::Lugares),
+                (agir, crate::jogo::atalho::conhecer, crate::jogo::atalho::atalhar).chain().in_set(Fase::Lugares),
                 (viver, sentir, recomecar).chain().after(Fase::Bichos),
             ),
         );
@@ -534,7 +537,11 @@ fn agir(
         return;
     }
     let aqui = jogador.translation.xz();
+    let olhar = jogador.forward().xz().normalize_or_zero();
     let perto = pontos.0.iter().find(|(p, raio, ..)| p.distance_squared(aqui) < raio * raio);
+    // Lugar de porta só oferece o botão a quem olha para ela. Dentro do raio, de costas, o
+    // botão fica livre para quem está diante das mãos.
+    let de_costas = perto.is_some_and(|(p, raio, ..)| *raio <= 12.0 && !crate::jogo::eventos::de_frente(*p - aqui, olhar));
     let lugar = perto.map_or("", |p| p.3.as_str());
     let em_casa = perto.is_some_and(|p| p.2 == Sitio::Casa);
     if vida.casaco.em_casa != em_casa {
@@ -553,7 +560,7 @@ fn agir(
     let agora = relogio.dia as f32 * 24.0 + relogio.hora;
     // A velha atende do ensaio até a noite do crime; depois, a porta é da polícia.
     let penhor_aberto = historia.ocorreu("fresta") && !historia.ocorreu("crime");
-    let [e, q] = ofertas(perto.map(|p| p.2), lugar, &vida, penhor_aberto, agora);
+    let [e, q] = ofertas(perto.filter(|_| !de_costas).map(|p| p.2), lugar, &vida, penhor_aberto, agora);
     // Só disputa um botão que a história não tenha pedido antes.
     let escolhida = [(e, dicas.e.is_none(), intencao.interagir), (q, dicas.q.is_none(), intencao.alternativa)]
         .into_iter()

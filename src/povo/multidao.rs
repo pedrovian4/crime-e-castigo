@@ -559,10 +559,13 @@ pub(crate) fn contato(
                 }
             }
         }
-        let de_frente = (pos - aqui).normalize_or_zero().dot(frente) > 0.55;
+        let centro = (pos - aqui).normalize_or_zero().dot(frente);
+        let de_frente = centro > 0.55;
+        // Quem está no centro do olhar ganha; a distância só desempata.
+        let longe_do_centro = (1.0 - centro) + 0.04 * d;
         let disponivel = matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Posto | Estado::Voltando | Estado::Atendendo);
-        if d < 2.7 && de_frente && disponivel && interlocutor.is_none_or(|(perto, _)| d < perto) {
-            interlocutor = Some((d, entidade));
+        if d < 2.7 && de_frente && disponivel && interlocutor.is_none_or(|(melhor, _)| longe_do_centro < melhor) {
+            interlocutor = Some((longe_do_centro, entidade));
         }
     }
 

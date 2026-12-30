@@ -9,6 +9,7 @@ use crate::{
     povo::bichos::Cascos,
     atmosfera::clima::{Clima, Raio},
     config::Config,
+    interface::opcoes::Opcoes,
     atmosfera::luz::{Atmosfera, Relogio},
     mundo::mapa::{Mapa, Sorte},
     jogo::vida::{Fala, Som, Vida, Voz},
@@ -179,7 +180,7 @@ fn efeitos(mut commands: Commands, banco: Res<Banco>, mut pedidos: MessageReader
     }
 }
 
-fn vozes(mut commands: Commands, banco: Res<Banco>, mut falas: MessageReader<Fala>, tocando: Query<(), With<Efemero>>, mut vez: Local<usize>) {
+fn vozes(mut commands: Commands, banco: Res<Banco>, opcoes: Res<Opcoes>, mut falas: MessageReader<Fala>, tocando: Query<(), With<Efemero>>, mut vez: Local<usize>) {
     let mut vagas = 16usize.saturating_sub(tocando.iter().count());
     for fala in falas.read() {
         *vez += 1;
@@ -207,7 +208,7 @@ fn vozes(mut commands: Commands, banco: Res<Banco>, mut falas: MessageReader<Fal
         commands.spawn((
             Efemero,
             AudioPlayer::new(som),
-            espacial(alcance).with_volume(Volume::Linear(volume)).with_speed(tom),
+            espacial(alcance).with_volume(Volume::Linear(volume * opcoes.vozes)).with_speed(tom),
             Transform::from_translation(fala.em),
         ));
     }
@@ -253,10 +254,16 @@ fn volume_do_leito(leito: &Leito, noite: f32, clima: &Clima) -> f32 {
     }
 }
 
-fn leitos(tempo: Res<Time>, atmosfera: Res<Atmosfera>, clima: Res<Clima>, mut fundos: Query<(&Leito, &mut AudioSink)>) {
+fn leitos(tempo: Res<Time>, atmosfera: Res<Atmosfera>, clima: Res<Clima>, opcoes: Res<Opcoes>, mut fundos: Query<(&Leito, &mut AudioSink)>, mut musicas: Query<&mut AudioSink, (With<Musica>, Without<Leito>)>) {
+    // A música em curso acompanha o volume das opções.
+    for mut saida in &mut musicas {
+        if (saida.volume().to_linear() - 0.34 * opcoes.musica).abs() > 0.004 {
+            saida.set_volume(Volume::Linear(0.34 * opcoes.musica));
+        }
+    }
     let passo = (tempo.delta_secs() * 0.5).min(1.0);
     for (leito, mut saida) in &mut fundos {
-        let alvo = volume_do_leito(leito, atmosfera.noite, &clima);
+        let alvo = volume_do_leito(leito, atmosfera.noite, &clima) * opcoes.ambiente;
         let atual = saida.volume().to_linear();
         if (alvo - atual).abs() > 0.004 {
             saida.set_volume(Volume::Linear(atual + (alvo - atual) * passo));
@@ -313,6 +320,7 @@ fn maestro(
     relogio: Res<Relogio>,
     atmosfera: Res<Atmosfera>,
     vida: Res<Vida>,
+    opcoes: Res<Opcoes>,
     camera: Single<&Transform, With<Camera3d>>,
     tocando: Query<(), With<Musica>>,
     mut maestro: ResMut<Maestro>,
@@ -349,7 +357,7 @@ fn maestro(
     maestro.proxima = agora + maestro.sorte.entre(60.0, 140.0);
     let variante = maestro.sorte.ate(8);
     if let Some(som) = banco.um(chave, variante).or_else(|| banco.um("calma", 0)) {
-        commands.spawn((Musica, AudioPlayer::new(som), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.34))));
+        commands.spawn((Musica, AudioPlayer::new(som), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.34 * opcoes.musica))));
     }
 }
 

@@ -263,12 +263,21 @@ fn alternar_pausa(
     config: Res<Config>,
     teclas: Res<ButtonInput<KeyCode>>,
     controles: Query<&Gamepad>,
+    real: Res<Time<Real>>,
     mut tempo: ResMut<Time<Virtual>>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
+    // No roteiro, `pausa` conta pelo relógio de verdade: o do jogo para junto com ela.
+    let (agora, dt) = (real.elapsed_secs(), real.delta_secs());
+    if config.roteirizado() {
+        if config.toques.iter().any(|(quando, botao)| botao == "pausa" && *quando <= agora && *quando > agora - dt) {
+            if tempo.is_paused() { tempo.unpause() } else { tempo.pause() }
+        }
+        return;
+    }
     let apertou = teclas.just_pressed(KeyCode::Escape)
         || controles.iter().any(|c| c.just_pressed(GamepadButton::Start));
-    if !apertou || config.roteirizado() {
+    if !apertou {
         return;
     }
     let pausar = !tempo.is_paused();
@@ -287,10 +296,11 @@ fn ler(
     botoes: Res<ButtonInput<MouseButton>>,
     mouse: Res<AccumulatedMouseMotion>,
     controles: Query<&Gamepad>,
-    opcoes: Res<Opcoes>,
+    (opcoes, dicas): (Res<Opcoes>, Res<crate::jogo::vida::Dicas>),
     mut intencao: ResMut<Intencao>,
     mut seguros: Local<[f32; Acao::TODAS.len()]>,
     mut adiantados: Local<[Adiantado; 4]>,
+    mut firmes: Local<[Firme; 2]>,
     mut correndo: Local<bool>,
 ) {
     let usava_controle = intencao.usando_controle;
@@ -397,6 +407,10 @@ fn ler(
     intencao.menu = i32::from(apertou(Acao::Desce)) - i32::from(apertou(Acao::Sobe));
     let digitos = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
     intencao.escolha = digitos.iter().position(|&d| teclas.just_pressed(d)).or_else(|| roteiro.iter().find_map(|r| r.parse::<usize>().ok()).and_then(|n| n.checked_sub(1)));
+    // O botão não troca de sentido debaixo do dedo: a dica é a do quadro passado.
+    let firmes = [firmes[0].vale(dicas.e.as_deref(), agora), firmes[1].vale(dicas.q.as_deref(), agora)];
+    intencao.interagir &= firmes[0];
+    intencao.alternativa &= firmes[1];
     // O jogo espera pela mão: estes quatro apertos valem por um instante, até alguém usá-los.
     let apertos = [intencao.interagir, intencao.alternativa, intencao.usar, intencao.empurrar];
     let mut valem = [false; 4];
@@ -416,6 +430,29 @@ fn ler(
     intencao.olhar = olhar;
     intencao.correr = correr;
     intencao.devagar = devagar && !correr;
+}
+
+/// O que um botão faria, e desde quando. Se a dica trocou de uma coisa para outra há menos de
+/// dois décimos de segundo, o aperto não vale: quem apertou leu a anterior.
+#[derive(Default)]
+pub struct Firme {
+    dica: Option<String>,
+    trocou: bool,
+    desde: f32,
+}
+
+impl Firme {
+    pub const VALE: f32 = 0.2;
+
+    /// Recebe a dica do quadro passado e diz se um aperto agora vale.
+    pub fn vale(&mut self, dica: Option<&str>, agora: f32) -> bool {
+        if self.dica.as_deref() != dica {
+            self.trocou = self.dica.is_some() && dica.is_some();
+            self.dica = dica.map(str::to_owned);
+            self.desde = agora;
+        }
+        !(self.trocou && agora - self.desde < Self::VALE)
+    }
 }
 
 /// Aperto que espera a sua vez: vale por um instante depois de dado, até alguém usá-lo.
@@ -474,6 +511,18 @@ mod testes {
             assert_eq!(acao as usize, i, "{acao:?} fora de ordem: segurar um botão leria outro");
         }
         assert_eq!((toque("guardar*1.5"), toque("e")), (("guardar", 1.5), ("e", 0.0)));
+    }
+
+    #[test]
+    fn o_botao_nao_troca_de_sentido_debaixo_do_dedo() {
+        let mut firme = Firme::default();
+        // A dica aparece: vale na hora. Trocar de uma ação para outra pede dois décimos.
+        assert!(firme.vale(None, 0.0) && firme.vale(Some("Comprar o pão"), 1.0));
+        assert!(firme.vale(Some("Comprar o pão"), 1.5));
+        assert!(!firme.vale(Some("Empurrar"), 2.0) && !firme.vale(Some("Empurrar"), 2.15));
+        assert!(firme.vale(Some("Empurrar"), 2.21));
+        // Sumir e reaparecer não é troca.
+        assert!(firme.vale(None, 3.0) && firme.vale(Some("Comprar o pão"), 3.05));
     }
 
     #[test]

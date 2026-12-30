@@ -161,6 +161,12 @@ pub struct Historia {
     pub objetivo: String,
     pub destino: Option<Vec2>,
     pub pensamentos: VecDeque<String>,
+    /// Onde foi dita cada fala do elenco que ainda está na fila: quem saiu de perto não a
+    /// perde para o vento, ela espera um pouco por ele.
+    ditas_em: HashMap<String, Vec2>,
+    /// O palco da cena cujas ações estão sendo aplicadas, e desde quando a fila espera.
+    cena: Option<Vec2>,
+    espera_desde: Option<f32>,
     /// A legenda que o HUD mostra agora (ele é quem escreve aqui).
     pub na_tela: String,
     pub dica: Option<String>,
@@ -206,6 +212,27 @@ pub struct Situacao {
     /// Ainda há legenda na tela ou na fila: a escolha espera.
     pub lendo: bool,
     pub semente: u64,
+    /// Para onde ele olha, no chão. Zero quando não importa (testes, saltos de capítulo).
+    pub olhar: Vec2,
+}
+
+/// Até onde se ouve o que o elenco diz, em metros, e quanto a fala espera por quem saiu.
+const OUVIDO: f32 = 16.0;
+const ESPERA_DA_CENA: f32 = 12.0;
+
+/// O que a tela faz com a fila de legendas.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Legenda {
+    Nada,
+    /// Há uma fala esperando por quem se afastou.
+    Espera,
+    Frase(String),
+}
+
+/// O ponto a `ate` metros está diante de quem olha para `olhar`? A menos de três metros,
+/// sempre: quem está em cima da porta não precisa mirar nela.
+pub fn de_frente(ate: Vec2, olhar: Vec2) -> bool {
+    ate.length() < 3.0 || olhar == Vec2::ZERO || ate.normalize().dot(olhar) > 0.34
 }
 
 /// Um número de 0 a 1 que só depende do evento e da semente da vida.
@@ -316,6 +343,7 @@ impl Historia {
                 continue;
             }
             let evento = self.pendentes.remove(i);
+            self.cena = self.palco(&evento.id).and_then(|em| self.lugares.get(em).copied());
             self.aplicar(evento.acoes, true);
             self.ocorridos.insert(evento.id.clone(), (s.agora, s.relogio));
             novos.push(evento.id);
@@ -345,7 +373,13 @@ impl Historia {
                 Acao::Sair(quem) => self.elenco.retain(|(q, _)| *q != quem),
                 _ if !ao_vivo => {}
                 Acao::Pensar(texto) => self.pensamentos.push_back(texto),
-                Acao::Dizer(quem, texto) => self.pensamentos.push_back(format!("{quem}: {texto}")),
+                Acao::Dizer(quem, texto) => {
+                    let linha = format!("{quem}: {texto}");
+                    if let Some(palco) = self.cena {
+                        self.ditas_em.insert(linha.clone(), palco);
+                    }
+                    self.pensamentos.push_back(linha);
+                }
                 Acao::Som(nome) => self.sons.push(nome),
                 Acao::Tempo(nome) => self.tempo = Some(nome),
                 Acao::Escolha { titulo, opcoes } => self.espera.push_back(Escolha { titulo, opcoes, cursor: 0 }),
@@ -371,8 +405,9 @@ impl Historia {
                 if self.escolha.is_some() || !self.espera.is_empty() || !self.perto(em, *raio, s) {
                     return false;
                 }
-                // Um aperto de botão resolve no máximo uma interação.
-                if std::mem::take(interagiu) {
+                // Um aperto de botão resolve no máximo uma interação, e só de quem olha para o lugar:
+                // de costas para a porta, o botão é de outra coisa.
+                if self.olhando(em, s) && std::mem::take(interagiu) {
                     return true;
                 }
                 let dica = dica.clone();
@@ -382,6 +417,28 @@ impl Historia {
             Gatilho::Fato(fato) => self.fatos.contains(fato),
             outro => self.vale(outro, &evento.id, s),
         }
+    }
+
+    /// A próxima legenda da fila. A fala de alguém do elenco espera por quem se afastou do
+    /// palco, até doze segundos; depois é dita assim mesmo, para a história não emperrar.
+    pub fn proxima(&mut self, aqui: Vec2, agora: f32) -> Legenda {
+        let Some(frente) = self.pensamentos.front() else {
+            self.espera_desde = None;
+            return Legenda::Nada;
+        };
+        let longe = self.ditas_em.get(frente).is_some_and(|palco| palco.distance(aqui) > OUVIDO);
+        if longe && agora - *self.espera_desde.get_or_insert(agora) < ESPERA_DA_CENA {
+            return Legenda::Espera;
+        }
+        self.espera_desde = None;
+        let frase = self.pensamentos.pop_front().unwrap_or_default();
+        self.ditas_em.remove(&frase);
+        Legenda::Frase(frase)
+    }
+
+    /// Olha para o lado do lugar, ou está em cima dele.
+    fn olhando(&self, em: &str, s: &Situacao) -> bool {
+        self.lugares.get(em).is_none_or(|p| de_frente(*p - s.posicao, s.olhar))
     }
 
     fn perto(&self, em: &str, raio: f32, s: &Situacao) -> bool {
@@ -709,6 +766,7 @@ fn avancar(
         posicao: transform.translation.xz(),
         passos: jogador.passos(&passo),
         interagiu: intencao.interagir,
+        olhar: transform.forward().xz().normalize_or_zero(),
         agora: tempo.elapsed_secs(),
         relogio: relogio.dia as f32 * 24.0 + relogio.hora,
         hora: relogio.hora,
@@ -828,6 +886,7 @@ mod testes {
                 calor: self.vida.calor,
                 lendo: false,
                 semente: semente_da_vida(self.semente, self.vida.vida_numero),
+                olhar: Vec2::ZERO,
             }
         }
 
@@ -972,6 +1031,24 @@ mod testes {
         assert_eq!(h.avancar(&em(taberna, 900, false, 400.0)), ["taberna"]);
         assert_eq!(h.avancar(&em(taberna, 900, true, 401.0)), ["marmieladov"]);
         assert!(h.pensamentos.iter().any(|fala| fala.starts_with("Marmieládov: ")), "a fala vai com o nome na frente");
+        // Na taberna as legendas correm; da rua, a fala dele espera doze segundos e então sai.
+        let mut ouvidas = 0;
+        while h.pensamentos.front().is_some_and(|f| !f.starts_with("Marmieládov: ")) {
+            assert!(matches!(h.proxima(taberna + Vec2::new(60.0, 0.0), 402.0), Legenda::Frase(_)), "pensamento não espera por lugar");
+            ouvidas += 1;
+        }
+        assert!(ouvidas < 40);
+        let longe = taberna + Vec2::new(60.0, 0.0);
+        assert_eq!(h.proxima(longe, 403.0), Legenda::Espera);
+        assert_eq!(h.proxima(longe, 410.0), Legenda::Espera);
+        assert!(matches!(h.proxima(taberna, 411.0), Legenda::Frase(f) if f.starts_with("Marmieládov: ")), "de volta, ele fala");
+        if h.pensamentos.front().is_some_and(|f| f.starts_with("Marmieládov: ")) {
+            assert_eq!(h.proxima(longe, 420.0), Legenda::Espera);
+            assert!(matches!(h.proxima(longe, 432.5), Legenda::Frase(_)), "esperou o que tinha de esperar");
+        }
+        // O botão da história pede o olhar: de costas para a porta, a mais de três metros, não vale.
+        assert!(de_frente(Vec2::new(0.0, -8.0), Vec2::new(0.0, -1.0)) && !de_frente(Vec2::new(0.0, -8.0), Vec2::new(0.0, 1.0)));
+        assert!(de_frente(Vec2::new(0.0, -2.0), Vec2::new(0.0, 1.0)) && de_frente(Vec2::new(5.0, -8.0), Vec2::ZERO));
         assert_eq!(h.destino, Some(casa));
         assert!(h.avancar(&em(casa, 1200, false, 600.0)).is_empty(), "a carta só chega depois de dormir");
         h.registrar("dormiu");
