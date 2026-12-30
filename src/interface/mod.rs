@@ -3,4 +3,5 @@
 pub mod carta;
 pub mod entrada;
 pub mod hud;
+pub mod opcoes;
 pub mod som;

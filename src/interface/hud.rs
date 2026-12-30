@@ -206,7 +206,7 @@ fn atualizar(
     passo: Res<Passo>,
     relogio: Res<Relogio>,
     vida: Res<Vida>,
-    (dicas, conversa, fim, config, maos): (Res<Dicas>, Res<Conversa>, Res<Fim>, Res<Config>, Res<crate::jogo::eu::Maos>),
+    (dicas, conversa, fim, config, maos, opcoes): (Res<Dicas>, Res<Conversa>, Res<Fim>, Res<Config>, Res<crate::jogo::eu::Maos>, Res<crate::interface::opcoes::Opcoes>),
     jogador: Single<(&Jogador, &Transform)>,
     mut historia: ResMut<Historia>,
     mut falas: MessageReader<Fala>,
@@ -307,7 +307,7 @@ fn atualizar(
             Painel::Estado => {
                 let estado = vida.estado();
                 // Os bolsos só se leem com o casaco aberto, ou com a lista fixa ligada nas opções.
-                match (estado.is_empty(), config.bolsos || maos.aberto > 0.5) {
+                match (estado.is_empty(), opcoes.bolsos || maos.aberto > 0.5) {
                     (true, true) => vida.bolsos(),
                     (false, true) => format!("{}\n{}", estado.join(", "), vida.bolsos()),
                     (_, false) => estado.join(", "),

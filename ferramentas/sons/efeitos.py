@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Efeitos curtos das mãos, sintetizados do zero (numpy + ffmpeg): mordida, vidro, baque e mergulho.
+"""Efeitos curtos do corpo, sintetizados do zero (numpy + ffmpeg): mãos (mordida, vidro, baque, mergulho, pano),
+passos por material (madeira, terra, poça, palha), fôlego e o ronco da barriga.
 
-Uso: python ferramentas/sons/efeitos.py            gera assets/som/{mordida,vidro,baque,mergulho}.ogg
+Uso: python ferramentas/sons/efeitos.py [nome ...]  sem argumentos gera todos em assets/som; com nomes, só os que começam assim
 Determinístico: a semente depende só do nome. Mono, 44,1 kHz, pico em -4 dBFS.
 """
 import subprocess, tempfile, wave, zlib
@@ -76,6 +77,75 @@ def mergulho(r):
     return tapa + chuveiro + bolhas + ploc
 
 
+def passo_madeira(r):
+    """Sola na tábua da ponte: um toco oco, com a caixa do vão por baixo."""
+    n = int(0.22 * SR)
+    t = tempo(n)
+    f0 = r.uniform(150, 210)
+    oco = np.sin(2 * np.pi * (f0 * t - 60 * t * t)) * np.exp(-t / 0.045) + 0.5 * np.sin(2 * np.pi * 2.3 * f0 * t) * np.exp(-t / 0.02)
+    salto = faixa(r.standard_normal(n), 900, 3800) * np.exp(-t / 0.006) * 0.5
+    return oco + salto
+
+
+def passo_terra(r):
+    """Sola na terra batida: baque surdo e um pouco de areia rolando."""
+    n = int(0.2 * SR)
+    t = tempo(n)
+    surdo = faixa(r.standard_normal(n), 60, 420) * np.exp(-t / 0.03) * 1.6
+    areia = faixa(r.standard_normal(n), 1800, 6500) * (r.random(n) > 0.8) * np.exp(-t / 0.04) * 0.35
+    return surdo + areia
+
+
+def passo_poca(r):
+    """Sola na poça: o tapa na água e os pingos que voltam."""
+    n = int(0.42 * SR)
+    t = tempo(n)
+    tapa = faixa(r.standard_normal(n), 500, 6000) * np.exp(-t / 0.035)
+    fundo = np.sin(2 * np.pi * (190 * t - 220 * t * t).clip(0)) * np.exp(-t / 0.04) * 0.6
+    pingos = np.zeros(n)
+    for _ in range(9):
+        i = int(r.uniform(0.05, 0.3) * SR)
+        tt = t[:min(n - i, int(0.03 * SR))]
+        f = r.uniform(1400, 4200)
+        pingos[i:i + len(tt)] += r.uniform(0.1, 0.3) * np.sin(2 * np.pi * (f * tt + f * 3 * tt * tt)) * np.exp(-tt / 0.008)
+    return tapa + fundo + pingos
+
+
+def passo_palha(r):
+    """Sola na palha da feira: talos que estalam e cedem."""
+    n = int(0.26 * SR)
+    t = tempo(n)
+    talos = faixa(r.standard_normal(n), 2200, 9000) * (r.random(n) > 0.9) * np.exp(-t / 0.07)
+    cama = faixa(r.standard_normal(n), 500, 3000) * np.exp(-t / 0.05) * 0.35
+    return 2.2 * talos + cama
+
+
+def folego(r):
+    """Uma respiração curta de quem correu: o ar entra áspero e sai mais grave."""
+    n = int(0.75 * SR)
+    t = tempo(n)
+    entra = faixa(r.standard_normal(n), 900, 4200) * np.clip(np.sin(np.pi * t / 0.32), 0, None) * (t < 0.32)
+    sai = faixa(r.standard_normal(n), 350, 2200) * np.clip(np.sin(np.pi * (t - 0.37) / 0.38), 0, None) * (t > 0.37)
+    return 0.8 * entra + sai
+
+
+def pano(r):
+    """A manga cortando o ar: um sopro curto que sobe e some."""
+    n = int(0.24 * SR)
+    t = tempo(n)
+    return faixa(r.standard_normal(n), 300, 3200) * np.sin(np.pi * t / 0.24) ** 2 * (0.4 + t / 0.24)
+
+
+def ronco(r):
+    """A barriga vazia: um rolar grave, irregular, que sobe e desce."""
+    n = int(1.3 * SR)
+    t = tempo(n)
+    f = 70 + 35 * np.sin(2 * np.pi * 1.7 * t + r.uniform(0, 6.28)) + 18 * np.sin(2 * np.pi * 4.3 * t)
+    rolo = np.sin(2 * np.pi * np.cumsum(f) / SR) * (0.6 + 0.4 * np.sin(2 * np.pi * 11 * t))
+    bolhas = faixa(r.standard_normal(n), 120, 600) * (0.5 + 0.5 * np.sin(2 * np.pi * 6 * t)) * 0.5
+    return (rolo + bolhas) * np.sin(np.pi * t / 1.3) ** 1.5
+
+
 def gravar(nome, x):
     x = x - x.mean()
     borda = int(0.004 * SR)
@@ -92,5 +162,11 @@ def gravar(nome, x):
 
 
 if __name__ == '__main__':
-    for nome, feito in (('mordida', mordida), ('vidro', vidro), ('baque', baque), ('mergulho', mergulho)):
+    import sys
+    unicos = (('mordida', mordida), ('vidro', vidro), ('baque', baque), ('mergulho', mergulho), ('pano', pano), ('ronco', ronco))
+    # Os passos e o fôlego têm variantes, para não soarem como gravação repetida.
+    variados = [(f'{nome}{k}', feito) for nome, feito, quantos in (('passo_madeira', passo_madeira, 3), ('passo_terra', passo_terra, 3), ('passo_poca', passo_poca, 3), ('passo_palha', passo_palha, 3), ('folego', folego, 2)) for k in range(1, quantos + 1)]
+    for nome, feito in (*unicos, *variados):
+        if len(sys.argv) > 1 and not any(nome.startswith(pedido) for pedido in sys.argv[1:]):
+            continue
         gravar(nome, feito(np.random.default_rng(zlib.crc32(nome.encode()))))

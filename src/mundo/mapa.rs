@@ -53,6 +53,42 @@ pub struct Lugar {
     pub altura: f32,
 }
 
+/// O material do chão: muda o som do passo e o barulho que ele faz.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Chao {
+    Pedra,
+    /// As pontes de tábua.
+    Madeira,
+    Terra,
+    Poca,
+    /// A palha espalhada na feira da Siénnaia.
+    Palha,
+}
+
+impl Chao {
+    /// A chave do som no banco: `passo`, `passo_madeira`...
+    pub fn som(self) -> &'static str {
+        match self {
+            Chao::Pedra => "passo",
+            Chao::Madeira => "passo_madeira",
+            Chao::Terra => "passo_terra",
+            Chao::Poca => "passo_poca",
+            Chao::Palha => "passo_palha",
+        }
+    }
+
+    /// Quanto o passo se ouve de longe, em relação à pedra.
+    pub fn ruido(self) -> f32 {
+        match self {
+            Chao::Pedra => 1.0,
+            Chao::Madeira => 1.5,
+            Chao::Poca => 1.8,
+            Chao::Palha => 0.7,
+            Chao::Terra => 0.45,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Marco {
     pub centro: Vec2,
@@ -276,6 +312,24 @@ impl Mapa {
             }
         }
         margens
+    }
+
+    /// Em que se pisa neste ponto. `molhado` vai de 0 a 1: com chuva, a rua ganha poças.
+    pub fn chao_em(&self, p: Vec2, molhado: f32) -> Chao {
+        // Um número por ladrilho de metro e meio, sempre o mesmo.
+        let c = (p / 1.5).floor().as_ivec2();
+        let sorte = ((c.x as u32).wrapping_mul(0x9E37_79B1) ^ (c.y as u32).wrapping_mul(0x85EB_CA77)).wrapping_mul(0xC2B2_AE35) >> 16 & 0xFF;
+        if self.sobre(PONTE, p) {
+            Chao::Madeira
+        } else if self.sobre(VERDE, p) || self.sobre(AREIA, p) {
+            Chao::Terra
+        } else if molhado > 0.4 && (sorte as f32) < 70.0 * molhado {
+            Chao::Poca
+        } else if sorte % 2 == 0 && self.lugar("siennaia").is_some_and(|feira| feira.vista.distance_squared(p) < 40.0 * 40.0) {
+            Chao::Palha
+        } else {
+            Chao::Pedra
+        }
     }
 
     /// Água aberta: canal ou rio, fora das pontes.
@@ -594,6 +648,15 @@ mod testes {
             assert!(comprido <= reta * 2.0 + 200.0, "{de}→{ate}: {comprido:.0} m para {reta:.0} m em linha reta");
             println!("{de} → {ate}: {} esquinas, {comprido:.0} m (reta {reta:.0} m)", caminho.len());
         }
+        // O chão: pedra na rua seca, poças com chuva (não em toda parte), palha na feira.
+        let rua = mapa.lugar("stoliarny").unwrap().vista;
+        assert_eq!(mapa.chao_em(rua, 0.0), Chao::Pedra);
+        let em_volta: Vec<Chao> = (0..400).map(|k| mapa.chao_em(rua + Vec2::new((k % 20) as f32 * 1.5, (k / 20) as f32 * 1.5), 1.0)).collect();
+        let pocas = em_volta.iter().filter(|c| **c == Chao::Poca).count();
+        assert!((40..200).contains(&pocas), "{pocas} poças em 400 ladrilhos");
+        let feira = mapa.lugar("siennaia").unwrap().vista;
+        assert!((0..100).any(|k| mapa.chao_em(feira + Vec2::new(k as f32 * 0.31, 0.0), 0.0) == Chao::Palha));
+        assert!(Chao::Poca.ruido() > Chao::Pedra.ruido() && Chao::Terra.ruido() < Chao::Palha.ruido());
         // O nó junto de um ponto é mesmo o mais próximo.
         let p = mapa.lugar("siennaia").unwrap().vista;
         let junto = mapa.nos[mapa.no_junto(p).unwrap() as usize].distance(p);

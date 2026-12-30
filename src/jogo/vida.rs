@@ -598,9 +598,9 @@ fn viver(relogio: Res<Relogio>, atmosfera: Res<Atmosfera>, mut vida: ResMut<Vida
 }
 
 /// A consciência não aparece em número: o mundo perde a cor e o coração se ouve.
-fn sentir(tempo: Res<Time>, vida: Res<Vida>, mut camera: Single<&mut ColorGrading, With<Camera3d>>, mut sons: MessageWriter<Som>, mut batida: Local<f32>) {
+fn sentir(tempo: Res<Time>, vida: Res<Vida>, opcoes: Res<crate::interface::opcoes::Opcoes>, mut camera: Single<&mut ColorGrading, With<Camera3d>>, mut sons: MessageWriter<Som>, mut batida: Local<f32>) {
     let t = ((vida.consciencia - 8.0) / 52.0).clamp(0.0, 1.0);
-    let cor = 0.28 + 0.84 * t * t * (3.0 - 2.0 * t);
+    let cor = 1.12 - (1.12 - (0.28 + 0.84 * t * t * (3.0 - 2.0 * t))) * opcoes.consciencia();
     if (camera.global.post_saturation - cor).abs() > 0.004 {
         camera.global.post_saturation = cor;
     }

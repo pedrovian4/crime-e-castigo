@@ -14,7 +14,11 @@ use crate::{
     config::Config,
     interface::entrada::{Intencao, LerEntrada},
     mundo::mapa::{Colisao, Mapa},
+    atmosfera::clima::Clima,
+    interface::opcoes::Opcoes,
+    jogo::impacto::{Contato, Impacto},
     jogo::vida::{Empurrao, Fim, Som, Viagem, Vida},
+    mundo::mapa::Chao,
     povo::esqueleto::passada_de,
 };
 
@@ -24,6 +28,8 @@ const RAIO: f32 = 0.35;
 const PASSEANDO: f32 = 1.3;
 const ANDANDO: f32 = 2.6;
 const CORRENDO: f32 = 5.2;
+/// Sem fôlego, a corrida cai para isto.
+const TROTE: f32 = 3.4;
 const LIMITE_ARFAGEM: f32 = 1.5;
 /// Parado, o olhar gira até aqui sem os pés saírem do lugar.
 const GIRO_LIVRE: f32 = 0.87;
@@ -47,6 +53,30 @@ pub struct Pisada {
     pub pe: usize,
     /// De 0 (pé ante pé) a 1 (correndo).
     pub forca: f32,
+    pub chao: Chao,
+    /// Até onde se ouve, em metros: correr na ponte ou na poça denuncia.
+    pub ruido: f32,
+}
+
+/// A rampa da velocidade (o coeficiente da exponencial). O movimento começa sempre no mesmo
+/// quadro; o que muda é o peso: o corpo demora um passo a arrancar, planta o pé para parar e
+/// derrapa ao inverter correndo. Fraco de fome ou de sono, arranca ainda mais devagar.
+pub fn rampa(velocidade: Vec2, alvo: Vec2, correndo: bool, fraco: bool) -> f32 {
+    if alvo.length_squared() < 1e-4 {
+        16.0
+    } else if velocidade.dot(alvo) < -0.05 {
+        if correndo { 7.0 } else { 12.0 }
+    } else if alvo.length() > velocidade.length() + 0.05 {
+        if fraco { 6.0 } else { 9.0 }
+    } else {
+        12.0
+    }
+}
+
+/// O fôlego, de 0 a 1, `dt` segundos depois. O corpo são corre uns doze segundos e recupera
+/// em nove; `saude` (1 são, menos com fome, sono ou vodca) encurta um e alonga o outro.
+pub fn folego_depois(folego: f32, correndo: bool, saude: f32, dt: f32) -> f32 {
+    if correndo { (folego - dt / (12.0 * saude)).max(0.0) } else { (folego + dt * saude / 9.0).min(1.0) }
 }
 
 /// A menor volta de `de` até `para`, em radianos, entre -pi e pi.
@@ -106,9 +136,15 @@ pub struct Jogador {
     pub distancia: f32,
     /// Índice do último lugar visitado pela viagem rápida.
     pub lugar: usize,
-    /// Inclinação da cabeça: vodca, delírio, o tranco de um empurrão.
+    /// Inclinação da cabeça: vodca, delírio, o peso na mão.
     pub rolo: f32,
-    abalo: f32,
+    /// O que os impactos fazem com a cabeça agora: giro (arfagem, guinada, rolo) e deslocamento.
+    pub tranco: (Vec3, Vec3),
+    /// De 0 a 1. Em zero, a corrida vira trote até ele voltar.
+    pub folego: f32,
+    ofegante: bool,
+    /// Quanto o passo balança a câmera, de 0 a 1 (vem das opções).
+    pub balanco: f32,
     /// Onde os pés estão. A câmera fica a um palmo disto, não em cima.
     pub em: Vec2,
     /// Para onde o corpo aponta; o olhar é a `guinada`.
@@ -141,8 +177,9 @@ impl Jogador {
     }
 
     pub fn pose(&self, p: Vec2, balanco: f32) -> Transform {
-        Transform::from_xyz(p.x, ALTURA_OLHOS + balanco, p.y)
-            .with_rotation(Quat::from_euler(EulerRot::YXZ, self.guinada, self.mira(), self.rolo))
+        let (giro, desloca) = self.tranco;
+        let olhar = Quat::from_euler(EulerRot::YXZ, self.guinada + giro.y, self.mira() + giro.x, self.rolo + giro.z);
+        Transform::from_translation(Vec3::new(p.x, ALTURA_OLHOS + balanco, p.y) + Quat::from_rotation_y(self.guinada) * desloca).with_rotation(olhar)
     }
 
     /// A inclinação de fato do olhar: com o casaco aberto, ele desce para os bolsos.
@@ -168,7 +205,7 @@ impl Jogador {
 
     /// A câmera de quem está de pé em `em`, com o balanço do passo.
     fn de_pe(&self) -> Transform {
-        let balanco = balanco_da_cabeca(self.ciclo, self.rapidez);
+        let balanco = balanco_da_cabeca(self.ciclo, self.rapidez) * self.balanco;
         let (sen, cos) = self.corpo.sin_cos();
         let esquerda = Vec2::new(-cos, sen);
         self.pose(self.em + self.avanco() + esquerda * balanco.x, balanco.y)
@@ -210,7 +247,7 @@ fn nascer(mut commands: Commands, config: Res<Config>, mapa: Res<Mapa>) -> Resul
         return Err(format!("lugar desconhecido: {id}. Opções: {}", opcoes.join(", ")).into());
     };
     let lugar = &mapa.lugares[indice];
-    let mut jogador = Jogador { lugar: indice, perna: PERNA, ..default() };
+    let mut jogador = Jogador { lugar: indice, perna: PERNA, folego: 1.0, balanco: 1.0, ..default() };
     if config.em.is_some() {
         jogador.olhar_para(lugar.vista, lugar.alvo, lugar.altura);
     } else {
@@ -270,9 +307,15 @@ fn mover(
     mut viagens: MessageReader<Viagem>,
     mut sons: MessageWriter<Som>,
     mut pisou: MessageWriter<Pisada>,
+    (opcoes, clima): (Res<Opcoes>, Option<Res<Clima>>),
+    mut impactos: MessageWriter<Impacto>,
+    mut respiro: Local<f32>,
     consulta: Single<(&mut Jogador, &mut Transform)>,
 ) {
     let (mut jogador, mut transform) = consulta.into_inner();
+    if jogador.balanco != opcoes.balanco {
+        jogador.balanco = opcoes.balanco;
+    }
     if let Some(viagem) = viagens.read().last() {
         jogador.olhar_para(viagem.para, viagem.olhar, ALTURA_OLHOS);
         (jogador.velocidade, jogador.em, jogador.corpo, jogador.rapidez) = (Vec2::ZERO, viagem.para, jogador.guinada, 0.0);
@@ -284,7 +327,11 @@ fn mover(
     }
     for empurrao in empurroes.read() {
         jogador.velocidade += empurrao.0;
-        jogador.abalo = 0.45;
+        // O tranco vem do lado de quem empurrou, visto da câmera.
+        let de = -empurrao.0.normalize_or_zero();
+        let (sen, cos) = jogador.guinada.sin_cos();
+        let rumo = Vec3::new(de.dot(Vec2::new(cos, -sen)), 0.0, de.dot(Vec2::new(sen, cos)));
+        impactos.write(Impacto::novo(Contato::Pancada, rumo, (empurrao.0.length() / 6.5).min(1.0)));
     }
     if intencao.viagem != 0 {
         let total = mapa.lugares.len() as i32;
@@ -306,8 +353,7 @@ fn mover(
     jogador.arfagem = (jogador.arfagem + intencao.olhar.y).clamp(-LIMITE_ARFAGEM, LIMITE_ARFAGEM);
     if let Some(levado) = levado {
         jogador.velocidade = Vec2::ZERO;
-        jogador.abalo = (jogador.abalo - dt).max(0.0);
-        jogador.rolo = jogador.abalo * 0.25 * (tempo.elapsed_secs() * 31.0).sin();
+        jogador.rolo = 0.0;
         (jogador.em, jogador.corpo, jogador.rapidez) = (levado.em, levado.rumo, 0.0);
         *transform = jogador.pose(levado.em, levado.alto);
         return;
@@ -316,10 +362,24 @@ fn mover(
     let (sen, cos) = jogador.guinada.sin_cos();
     let frente = Vec2::new(-sen, -cos);
     let direita = Vec2::new(cos, -sen);
-    let maxima = if intencao.correr { CORRENDO * (1.0 - jogador.estorvo) } else if intencao.devagar { PASSEANDO } else { ANDANDO } * vida.folego();
-    let alvo = (frente * intencao.mover.y + direita * intencao.mover.x) * maxima;
-    // Aceleração exponencial: mesma sensação em qualquer taxa de quadros.
-    jogador.velocidade = alvo + (jogador.velocidade - alvo) * (-12.0 * dt).exp();
+    // Correr gasta um fôlego curto. Sem barra: a respiração sobe e a corrida cai para um trote.
+    let saude = vida.folego();
+    let correndo = intencao.correr && intencao.mover != Vec2::ZERO;
+    jogador.folego = folego_depois(jogador.folego, correndo && jogador.rapidez > TROTE, saude, dt);
+    jogador.ofegante = if jogador.ofegante { jogador.folego < 0.35 } else { jogador.folego <= 0.0 };
+    *respiro -= dt;
+    if jogador.folego < 0.55 && *respiro <= 0.0 {
+        *respiro = 0.55 + 0.7 * jogador.folego;
+        sons.write(Som::aqui("folego", 0.15 + 0.75 * (0.55 - jogador.folego)));
+    }
+    let corrida = if jogador.ofegante { TROTE } else { CORRENDO };
+    let maxima = if intencao.correr { corrida * (1.0 - jogador.estorvo) } else if intencao.devagar { PASSEANDO } else { ANDANDO } * saude;
+    // Bêbado, o rumo escorrega uns graus para um lado e para o outro, devagar.
+    let deriva = Vec2::from_angle(0.105 * (tempo.elapsed_secs() * 0.7).sin() * (vida.embriaguez / 60.0).min(1.0));
+    let alvo = deriva.rotate(frente * intencao.mover.y + direita * intencao.mover.x) * maxima;
+    // Exponencial: mesma sensação em qualquer taxa de quadros. O peso está na rampa, não na espera.
+    let peso = rampa(jogador.velocidade, alvo, intencao.correr, saude < 1.0);
+    jogador.velocidade = alvo + (jogador.velocidade - alvo) * (-peso * dt).exp();
 
     // Passos curtos: as paredes são linhas, e um quadro lento não pode atravessá-las.
     let antes = jogador.em;
@@ -348,18 +408,22 @@ fn mover(
     let agora_no_passo = pisadas(jogador.ciclo);
     if agora_no_passo != antes_do_passo {
         let forca = if virando { 0.15 } else { (jogador.rapidez / CORRENDO).clamp(0.15, 1.0) };
-        sons.write(Som::aqui(["passo1", "passo2", "passo3", "passo4"][agora_no_passo.rem_euclid(4) as usize], 0.18 + 0.40 * forca));
-        pisou.write(Pisada { pe: agora_no_passo.rem_euclid(2) as usize, forca });
+        // O som sai do material: pedra, tábua de ponte, terra, poça, palha.
+        let chao = mapa.chao_em(depois, clima.as_ref().map_or(0.0, |c| c.molhado));
+        sons.write(Som::aqui(chao.som(), (0.18 + 0.40 * forca) * if chao == Chao::Poca { 1.3 } else { 1.0 }));
+        pisou.write(Pisada { pe: agora_no_passo.rem_euclid(2) as usize, forca, chao, ruido: (2.0 + 16.0 * forca * forca) * chao.ruido() });
+        if forca > 0.6 {
+            impactos.write(Impacto::novo(Contato::Passo, Vec3::Y, forca));
+        }
     }
     jogador.ciclo = jogador.ciclo.rem_euclid(64.0);
 
     // A cabeça denuncia o corpo: a vodca balança devagar, o delírio treme, o tranco sacode.
     let t = tempo.elapsed_secs();
-    jogador.abalo = (jogador.abalo - dt).max(0.0);
-    let tremor = ((30.0 - vida.consciencia) / 30.0).max(0.0) * 0.012 * (t * 23.0).sin();
+    let tremor = ((30.0 - vida.consciencia) / 30.0).max(0.0) * 0.012 * (t * 23.0).sin() * opcoes.consciencia() * opcoes.tremor;
     // O que pesa na mão direita puxa esse ombro, e o horizonte pende com ele.
     let pende = -0.0055 * jogador.carga.min(2.0);
-    jogador.rolo = (t * 1.1).sin() * 0.06 * (vida.embriaguez / 60.0).min(1.0) + tremor + jogador.abalo * 0.25 * (t * 31.0).sin() + pende;
+    jogador.rolo = (t * 1.1).sin() * 0.06 * (vida.embriaguez / 60.0).min(1.0) * opcoes.tremor.max(0.3) + tremor + pende;
 
     *transform = jogador.de_pe();
 }
@@ -412,6 +476,24 @@ mod testes {
         // De lado, vira um pouco, não tudo.
         let (de_lado, _) = rumo_do_corpo(0.0, false, 0.0, Some(PI / 2.0), 2.0);
         assert!((0.5..0.65).contains(&de_lado), "{de_lado}");
+    }
+
+    #[test]
+    fn o_corpo_tem_peso_e_o_folego_e_curto() {
+        let (frente, parado) = (Vec2::new(0.0, 2.6), Vec2::ZERO);
+        // Parar planta o pé; arrancar demora um passo; inverter correndo derrapa.
+        assert!(rampa(frente, parado, false, false) > rampa(parado, frente, false, false));
+        assert!(rampa(frente * 2.0, -frente * 2.0, true, false) < rampa(frente, -frente, false, false));
+        assert!(rampa(parado, frente, false, true) < rampa(parado, frente, false, false), "com fome arranca mais devagar");
+        // Em qualquer rampa, meio segundo depois já anda a mais de noventa por cento.
+        for fraco in [false, true] {
+            let falta = (-rampa(parado, frente, false, fraco) * 0.5_f32).exp();
+            assert!(falta < 0.06, "{falta}");
+        }
+        // Doze segundos de corrida, nove de descanso; fraco, corre menos e demora mais a voltar.
+        let correr = |saude: f32| (0..2000).scan(1.0_f32, |f, _| { *f = folego_depois(*f, true, saude, 0.01); Some(*f) }).position(|f| f <= 0.0).unwrap() as f32 * 0.01;
+        assert!((correr(1.0) - 12.0).abs() < 0.1 && correr(0.8) < 10.0);
+        assert!((folego_depois(0.0, false, 1.0, 9.0) - 1.0).abs() < 1e-4 && folego_depois(0.0, false, 0.8, 9.0) < 0.85);
     }
 
     #[test]

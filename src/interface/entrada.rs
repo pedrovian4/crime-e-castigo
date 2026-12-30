@@ -12,7 +12,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 
-use crate::{config::Config, jogo::{eventos::EventoOcorreu, jogador::Pisada}};
+use crate::{config::Config, interface::opcoes::Opcoes, jogo::{eventos::EventoOcorreu, jogador::Pisada}};
 
 const SENSIBILIDADE_MOUSE: f32 = 0.0022;
 /// Radianos por segundo com o analógico no máximo.
@@ -204,11 +204,12 @@ fn vibrar(
     mut eventos: MessageReader<EventoOcorreu>,
     mut pisadas: MessageReader<Pisada>,
     intencao: Res<Intencao>,
+    opcoes: Res<Opcoes>,
     controles: Query<Entity, With<Gamepad>>,
     mut pedidos: MessageWriter<GamepadRumbleRequest>,
 ) {
     let (historia, pes): (usize, Vec<Pisada>) = (eventos.read().count(), pisadas.read().copied().collect());
-    if !intencao.usando_controle {
+    if !intencao.usando_controle || !opcoes.vibracao {
         return;
     }
     // Só correndo o pé se sente na mão; andando seria ruído. Cada pé bate do seu lado.
@@ -286,9 +287,11 @@ fn ler(
     botoes: Res<ButtonInput<MouseButton>>,
     mouse: Res<AccumulatedMouseMotion>,
     controles: Query<&Gamepad>,
+    opcoes: Res<Opcoes>,
     mut intencao: ResMut<Intencao>,
     mut seguros: Local<[f32; Acao::TODAS.len()]>,
     mut adiantados: Local<[Adiantado; 4]>,
+    mut correndo: Local<bool>,
 ) {
     let usava_controle = intencao.usando_controle;
     // O que sobrou do quadro passado diz quais apertos alguém já gastou.
@@ -312,8 +315,9 @@ fn ler(
     if config.passeio {
         mover.y = 0.8;
     }
-    let mut olhar = -mouse.delta * SENSIBILIDADE_MOUSE;
+    let mut olhar = -mouse.delta * SENSIBILIDADE_MOUSE * opcoes.mouse;
     let mut correr = teclas.pressed(KeyCode::ShiftLeft);
+    let mut alternou = teclas.just_pressed(KeyCode::ShiftLeft);
     let mut devagar = teclas.pressed(KeyCode::AltLeft);
     if mouse.delta != Vec2::ZERO || teclas.get_pressed().next().is_some() || botoes.get_pressed().next().is_some() {
         intencao.usando_controle = false;
@@ -327,7 +331,9 @@ fn ler(
         olhar += Vec2::new(-direito.x, direito.y)
             * direito.length()
             * SENSIBILIDADE_ANALOGICO
+            * opcoes.analogico
             * tempo.delta_secs();
+        alternou |= controle.any_just_pressed([GamepadButton::LeftTrigger, GamepadButton::LeftThumb]);
         correr |= controle.any_pressed([GamepadButton::LeftTrigger, GamepadButton::LeftThumb]);
         if esquerdo != Vec2::ZERO
             || direito != Vec2::ZERO
@@ -398,6 +404,14 @@ fn ler(
         valem[i] = adiantados[i].passar(apertos[i], !sobrou[i], dt);
     }
     [intencao.interagir, intencao.alternativa, intencao.usar, intencao.empurrar] = valem;
+    if opcoes.inverter {
+        olhar.y = -olhar.y;
+    }
+    // Correr com um toque: liga no aperto e desliga no seguinte, ou quando ele para.
+    if opcoes.correr_alterna {
+        *correndo = (*correndo ^ alternou) && mover != Vec2::ZERO;
+        correr = *correndo;
+    }
     intencao.mover = mover.clamp_length_max(1.0);
     intencao.olhar = olhar;
     intencao.correr = correr;

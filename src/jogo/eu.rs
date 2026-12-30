@@ -293,6 +293,8 @@ pub struct Maos {
     pub examina: Option<f32>,
     /// O que escapou da mão e ainda vai ao chão.
     pub cair: Vec<Item>,
+    /// Segundos que faltam da pausa de contato.
+    pausa: f32,
 }
 
 /// O que os botões pedem com o casaco aberto.
@@ -319,6 +321,22 @@ impl Maos {
 
     pub fn ocupadas(&self, agora: f32) -> bool {
         self.fase(agora).is_some()
+    }
+
+    /// As mãos param por um instante: o contato do golpe, do empurrão.
+    pub fn congelar(&mut self, segundos: f32) {
+        self.pausa = segundos;
+    }
+
+    /// O tempo passa: enquanto a pausa dura, o gesto em curso não avança.
+    pub fn passar(&mut self, dt: f32) {
+        if self.pausa > 0.0 {
+            let parado = dt.min(self.pausa);
+            self.pausa -= parado;
+            if let Some((_, inicio)) = &mut self.gesto {
+                *inicio += parado;
+            }
+        }
     }
 
     /// A peça da mão direita, com as marcas dela.

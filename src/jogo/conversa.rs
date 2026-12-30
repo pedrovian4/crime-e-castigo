@@ -112,6 +112,7 @@ struct Recados<'w> {
     flagrantes: MessageWriter<'w, Flagrante>,
     empurroes: MessageWriter<'w, Empurrao>,
     notas: MessageWriter<'w, crate::diario::Nota>,
+    impactos: MessageWriter<'w, crate::jogo::impacto::Impacto>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -394,7 +395,7 @@ fn abordar(
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, empurroes, .. } = &mut recados;
+    let Recados { sons, falar, flagrantes, empurroes, impactos, notas } = &mut recados;
     let agora = tempo.elapsed_secs();
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(vida.vida_numero as u64 * 131 + 3));
     let aqui = jogador.translation.xz();
@@ -407,6 +408,14 @@ fn abordar(
             if t.translation.xz().distance(aqui) < 2.0 && p.estado != Estado::Cambaleando {
                 p.calado = agora + 2.0;
                 p.derrubar(frente * 3.8, agora, 0.9, aqui);
+                // Quem empurra também sente: mais num homem feito, menos numa criança.
+                let peso = match p.tipo {
+                    Tipo::Menino => 0.45,
+                    Tipo::Mulher | Tipo::Velho | Tipo::Senhora | Tipo::Estudante => 0.65,
+                    _ => 0.85,
+                };
+                impactos.write(crate::jogo::impacto::Impacto::novo(crate::jogo::impacto::Contato::Pancada, Vec3::NEG_Z, peso).com_pausa());
+                sons.write(Som::aqui("pano", 0.5));
                 sons.write(Som::em(p.tipo.grito(), t.translation + Vec3::Y * ALTURA_DA_BOCA, 1.0));
                 falar.write(p.diz(t.translation, Falas::uma(&falas.empurrao[&p.tipo], sorte)));
                 match p.tipo {
@@ -493,7 +502,7 @@ fn abordar(
     if intencao.empurrar {
         intencao.empurrar = false;
         maos.gesticular(Gesto::Empurrar, agora);
-        recados.notas.write(crate::diario::Nota::Agiu("empurrou"));
+        notas.write(crate::diario::Nota::Agiu("empurrou"));
         conversa.tranco = Some((alvo, agora + 0.17));
         return;
     }
@@ -505,7 +514,7 @@ fn abordar(
         if intencao.alternativa {
             intencao.alternativa = false;
             maos.gesticular(Gesto::Pegar(t.translation + Vec3::Y * 0.95), agora);
-            recados.notas.write(crate::diario::Nota::Agiu("bateu carteira"));
+            notas.write(crate::diario::Nota::Agiu("bateu carteira"));
             conversa.carteira = Some((alvo, agora + 0.3));
         }
     }

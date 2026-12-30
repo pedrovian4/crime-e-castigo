@@ -14,6 +14,7 @@ use crate::{
     interface::entrada::{Acao, Intencao, Perdao},
     jogo::casaco::{Lugar, Marcas, Peca},
     jogo::conversa::Conversa,
+    jogo::impacto::{Contato, Impacto},
     jogo::eu::{Gesto, Item, Itens, Maos, Pedido},
     jogo::eventos::Historia,
     povo::falas::Falas,
@@ -82,6 +83,7 @@ struct Recados<'w> {
     sustos: MessageWriter<'w, Susto>,
     iscas: MessageWriter<'w, Isca>,
     notas: MessageWriter<'w, crate::diario::Nota>,
+    impactos: MessageWriter<'w, Impacto>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -365,10 +367,11 @@ fn colher(
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, notas, .. } = &mut recados;
+    let Recados { sons, falar, flagrantes, notas, impactos, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let Some((entidade, _, furto)) = soltas.pegando.filter(|&(_, quando, _)| agora >= quando) else { return };
     soltas.pegando = None;
+    impactos.write(Impacto::novo(Contato::Mao, Vec3::NEG_Z, 0.6));
     notas.write(crate::diario::Nota::Agiu(if furto { "furtou" } else { "pegou" }));
     let Ok((coisa, onde)) = coisas.get(entidade) else { return };
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(vida.vida_numero as u64 * 31 + 7));
@@ -436,7 +439,7 @@ fn manejar(
     if fim.0.is_some() {
         return;
     }
-    let Recados { sons, falar, flagrantes, sustos, notas, .. } = &mut recados;
+    let Recados { sons, falar, flagrantes, sustos, notas, impactos, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let (jogador, olhos) = *jogador;
     let (olho, rumo) = (olhos.translation, *olhos.forward());
@@ -446,6 +449,9 @@ fn manejar(
     if soltas.lance.is_some_and(|quando| agora >= quando) {
         soltas.lance = None;
         if let Some(item) = maos.segura.take() {
+            // O ombro recua quando a mão solta: tanto mais quanto pesa o que voa.
+            impactos.write(Impacto::novo(Contato::Mao, Vec3::new(0.5, 0.0, 1.0), (0.5 + 0.35 * item.massa()).min(1.0)));
+            sons.write(Som::aqui("pano", 0.35));
             let forca = match item {
                 Item::Maca | Item::Pedra | Item::Moeda | Item::Relogio => 13.0,
                 Item::Garrafa | Item::Pao | Item::Peixe | Item::Laco => 10.0,
@@ -504,6 +510,10 @@ fn manejar(
             .filter(|(ate, ..)| ate.length() < 1.7 && ate.normalize_or_zero().dot(frente) > 0.6)
             .min_by(|a, b| a.0.length().total_cmp(&b.0.length()));
         sustos.write(Susto { em: olho, raio: 14.0 });
+        if atingido.is_some() {
+            // O ferro encontra alguma coisa: as mãos param um instante e o tranco sobe pelo cabo.
+            impactos.write(Impacto::novo(Contato::Pancada, Vec3::new(0.3, -0.4, -1.0), 1.0).com_pausa());
+        }
         if let Some((_, mut p, t)) = atingido {
             p.derrubar(frente * 4.2, agora, 1.6, aqui);
             p.depois = Estado::Fugindo;
