@@ -11,7 +11,7 @@ use bevy::{camera::visibility::VisibilityRange, ecs::system::SystemParam, light:
 
 use crate::{
     mundo::cidade::Materiais,
-    interface::entrada::{Acao, Intencao},
+    interface::entrada::{Acao, Intencao, Perdao},
     jogo::casaco::{Lugar, Marcas, Peca},
     jogo::conversa::Conversa,
     jogo::eu::{Gesto, Item, Itens, Maos, Pedido},
@@ -81,6 +81,7 @@ struct Recados<'w> {
     flagrantes: MessageWriter<'w, Flagrante>,
     sustos: MessageWriter<'w, Susto>,
     iscas: MessageWriter<'w, Isca>,
+    notas: MessageWriter<'w, crate::diario::Nota>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -261,12 +262,16 @@ fn mirar(
     jogador: Single<&Transform, With<Jogador>>,
     coisas: Query<(Entity, &Coisa, &Transform)>,
     mut sons: MessageWriter<Som>,
+    mut perdao: Local<Perdao>,
 ) {
     let agora = tempo.elapsed_secs();
+    // A mira perdoa: o que estava ao alcance há um instante ainda conta, mesmo com a mão ocupada.
+    let visto = na_mira(jogador.translation, *jogador.forward(), coisas.iter()).map(|(entidade, ..)| entidade);
+    let alvo = perdao.alvo(agora, visto);
     if fim.0.is_some() || maos.ocupadas(agora) || soltas.pegando.is_some() || dicas.e.is_some() {
         return;
     }
-    let Some((entidade, coisa, onde)) = na_mira(jogador.translation, *jogador.forward(), coisas.iter()) else { return };
+    let Some((entidade, coisa, onde)) = alvo.and_then(|e| coisas.get(e).ok()).map(|(e, c, t)| (e, c, t.translation)) else { return };
     let nome = coisa.item.nome();
     let furto = match coisa.banca {
         Some(_) => {
@@ -360,10 +365,11 @@ fn colher(
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, .. } = &mut recados;
+    let Recados { sons, falar, flagrantes, notas, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let Some((entidade, _, furto)) = soltas.pegando.filter(|&(_, quando, _)| agora >= quando) else { return };
     soltas.pegando = None;
+    notas.write(crate::diario::Nota::Agiu(if furto { "furtou" } else { "pegou" }));
     let Ok((coisa, onde)) = coisas.get(entidade) else { return };
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(vida.vida_numero as u64 * 31 + 7));
     let aqui = jogador.translation.xz();
@@ -430,7 +436,7 @@ fn manejar(
     if fim.0.is_some() {
         return;
     }
-    let Recados { sons, falar, flagrantes, sustos, .. } = &mut recados;
+    let Recados { sons, falar, flagrantes, sustos, notas, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let (jogador, olhos) = *jogador;
     let (olho, rumo) = (olhos.translation, *olhos.forward());
@@ -600,13 +606,16 @@ fn manejar(
         }
     } else if intencao.usar && item.sustento().is_some() {
         maos.gesticular(Gesto::Comer, agora);
+        notas.write(crate::diario::Nota::Agiu("comeu"));
         soltas.comendo = Some(agora + 1.05);
         sons.write(Som::aqui("mordida", 0.7));
     } else if intencao.usar && item == Item::Machado {
         maos.gesticular(Gesto::Golpe, agora);
+        notas.write(crate::diario::Nota::Agiu("golpeou"));
         soltas.golpe = Some(agora + 0.24);
     } else if intencao.usar || intencao.atirar {
         maos.gesticular(Gesto::Atirar, agora);
+        notas.write(crate::diario::Nota::Agiu("atirou"));
         soltas.lance = Some(agora + 0.29);
     }
 }
@@ -625,7 +634,7 @@ fn voar(
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, sustos, iscas } = &mut recados;
+    let Recados { sons, falar, flagrantes, sustos, iscas, .. } = &mut recados;
     let (dt, agora) = (tempo.delta_secs().min(0.05), tempo.elapsed_secs());
     if dt == 0.0 {
         return;

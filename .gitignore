@@ -31,3 +31,6 @@ LEIA.md
 .claude/
 .env*
 workspace/*
+
+# Diário da partida (--diario): fica só no computador de quem joga
+/diario

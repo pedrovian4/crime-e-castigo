@@ -116,7 +116,8 @@ pub struct Viagem {
 #[derive(Resource, Default)]
 pub struct Fim(pub Option<String>);
 
-#[derive(Resource, Clone)]
+#[derive(Resource, Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Vida {
     /// 0 a 100. Em zero, o delírio vence.
     pub consciencia: f32,
@@ -518,6 +519,7 @@ fn agir(
     mut maos: ResMut<Maos>,
     jogador: Single<&Transform, With<Jogador>>,
     mut sons: MessageWriter<Som>,
+    mut notas: MessageWriter<crate::diario::Nota>,
     mut sorte: Local<Option<Sorte>>,
 ) {
     if fim.0.is_some() {
@@ -570,6 +572,7 @@ fn agir(
     }
     if let Some(fato) = fato {
         historia.registrar(fato);
+        notas.write(crate::diario::Nota::Agiu(fato));
     }
 }
 

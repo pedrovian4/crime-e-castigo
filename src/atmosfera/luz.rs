@@ -329,8 +329,11 @@ fn montar(mut commands: Commands, config: Res<Config>, materiais: Res<Materiais>
     }
 }
 
-fn correr(tempo: Res<Time>, intencao: Res<Intencao>, mut relogio: ResMut<Relogio>) {
-    let horas = tempo.delta_secs() * relogio.ritmo + if intencao.hora { 2.0 } else { 0.0 };
+fn correr(tempo: Res<Time>, intencao: Res<Intencao>, config: Res<Config>, mut relogio: ResMut<Relogio>) {
+    // Segurar a tecla da hora é olhar o relógio de bolso; pular duas horas é atalho de quem
+    // testa (com correr junto, ou pelo roteiro).
+    let pulo = intencao.hora && (intencao.correr || config.roteirizado());
+    let horas = tempo.delta_secs() * relogio.ritmo + if pulo { 2.0 } else { 0.0 };
     if horas > 0.0 {
         relogio.avancar(horas);
     }

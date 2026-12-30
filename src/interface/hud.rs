@@ -5,6 +5,8 @@ use bevy::{
 };
 
 use crate::{
+    diario::Nota,
+    jogo::eu::Item,
     interface::carta::Carta,
     jogo::conversa::Conversa,
     config::Config,
@@ -208,6 +210,7 @@ fn atualizar(
     jogador: Single<(&Jogador, &Transform)>,
     mut historia: ResMut<Historia>,
     mut falas: MessageReader<Fala>,
+    mut notas: MessageWriter<Nota>,
     mut textos: Query<(&Painel, &mut Text)>,
     mut cortina: Single<&mut Node, With<Cortina>>,
     mut pensamento: Local<Option<(String, f32)>>,
@@ -218,6 +221,11 @@ fn atualizar(
     let agora = tempo.elapsed_secs();
     // Quem já leu passa adiante: fora de conversa, o botão de voltar vira a página.
     let adiante = intencao.voltar && !conversa.aberta() && !historia.escolhendo();
+    if let (true, Some((frase, ate))) = (adiante, pensamento.as_ref()) {
+        if agora < *ate - 0.5 {
+            notas.write(Nota::Pulou(frase.clone()));
+        }
+    }
     if pensamento.as_ref().is_none_or(|(_, ate)| agora >= *ate || adiante) {
         *pensamento = historia.pensamentos.pop_front().map(|frase| {
             let duracao = 2.5 + frase.chars().count() as f32 * 0.05;
@@ -265,8 +273,19 @@ fn atualizar(
             },
             _ if acabou => String::new(),
             Painel::Relogio => {
-                let fps = medidas.get(&FrameTimeDiagnosticsPlugin::FPS).and_then(|d| d.smoothed()).unwrap_or_default();
-                format!("{} · dia {}\n{fps:.0} FPS", relogio.texto(), relogio.dia)
+                // A hora só se lê tirando o relógio do bolso. Penhorado, resta ouvir o sino.
+                let olha = intencao.segurando(Acao::Hora) && !conversa.aberta();
+                let hora = match (olha, vida.casaco.tem(Item::Relogio) || maos.segura == Some(Item::Relogio)) {
+                    (true, true) => format!("{} · dia {}", relogio.texto(), relogio.dia),
+                    (true, false) => "O relógio ficou com a velha.".into(),
+                    (false, _) => String::new(),
+                };
+                if config.fps {
+                    let fps = medidas.get(&FrameTimeDiagnosticsPlugin::FPS).and_then(|d| d.smoothed()).unwrap_or_default();
+                    format!("{hora}\n{fps:.0} FPS")
+                } else {
+                    hora
+                }
             }
             Painel::Objetivo if historia.objetivo.is_empty() => String::new(),
             Painel::Objetivo => format!("{}\n{} passos", historia.objetivo, jogador.passos(&passo)),

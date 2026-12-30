@@ -111,6 +111,7 @@ struct Recados<'w> {
     falar: MessageWriter<'w, Fala>,
     flagrantes: MessageWriter<'w, Flagrante>,
     empurroes: MessageWriter<'w, Empurrao>,
+    notas: MessageWriter<'w, crate::diario::Nota>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -170,7 +171,7 @@ fn conduzir(
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, empurroes } = &mut recados;
+    let Recados { sons, falar, flagrantes, empurroes, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(1865));
     let conversa = &mut *conversa;
@@ -393,7 +394,7 @@ fn abordar(
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, empurroes } = &mut recados;
+    let Recados { sons, falar, flagrantes, empurroes, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(vida.vida_numero as u64 * 131 + 3));
     let aqui = jogador.translation.xz();
@@ -492,6 +493,7 @@ fn abordar(
     if intencao.empurrar {
         intencao.empurrar = false;
         maos.gesticular(Gesto::Empurrar, agora);
+        recados.notas.write(crate::diario::Nota::Agiu("empurrou"));
         conversa.tranco = Some((alvo, agora + 0.17));
         return;
     }
@@ -503,6 +505,7 @@ fn abordar(
         if intencao.alternativa {
             intencao.alternativa = false;
             maos.gesticular(Gesto::Pegar(t.translation + Vec3::Y * 0.95), agora);
+            recados.notas.write(crate::diario::Nota::Agiu("bateu carteira"));
             conversa.carteira = Some((alvo, agora + 0.3));
         }
     }

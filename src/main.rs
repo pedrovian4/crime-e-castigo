@@ -1,5 +1,6 @@
 mod atmosfera;
 mod config;
+mod diario;
 mod interface;
 mod jogo;
 mod medicao;
@@ -60,7 +61,7 @@ fn main() -> AppExit {
             interface::som::plugin,
             medicao::plugin,
         ))
-        .add_plugins((povo::corpos::plugin, atmosfera::clima::plugin, atmosfera::chuva::plugin, atmosfera::fumaca::plugin, jogo::eu::plugin, jogo::coisas::plugin, povo::cavalos::plugin, povo::caes::plugin, jogo::conversa::plugin, povo::elenco::plugin))
+        .add_plugins((povo::corpos::plugin, atmosfera::clima::plugin, atmosfera::chuva::plugin, atmosfera::fumaca::plugin, jogo::eu::plugin, jogo::coisas::plugin, povo::cavalos::plugin, povo::caes::plugin, jogo::conversa::plugin, povo::elenco::plugin, diario::plugin, jogo::salvar::plugin))
         .run()
 }
 

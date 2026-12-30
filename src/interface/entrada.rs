@@ -288,14 +288,17 @@ fn ler(
     controles: Query<&Gamepad>,
     mut intencao: ResMut<Intencao>,
     mut seguros: Local<[f32; Acao::TODAS.len()]>,
+    mut adiantados: Local<[Adiantado; 4]>,
 ) {
     let usava_controle = intencao.usando_controle;
+    // O que sobrou do quadro passado diz quais apertos alguém já gastou.
+    let sobrou = [intencao.interagir, intencao.alternativa, intencao.usar, intencao.empurrar];
     *intencao = Intencao {
         usando_controle: usava_controle,
         ..default()
     };
     if tempo.is_paused() {
-        *seguros = default();
+        (*seguros, *adiantados) = default();
         return;
     }
 
@@ -388,10 +391,55 @@ fn ler(
     intencao.menu = i32::from(apertou(Acao::Desce)) - i32::from(apertou(Acao::Sobe));
     let digitos = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
     intencao.escolha = digitos.iter().position(|&d| teclas.just_pressed(d)).or_else(|| roteiro.iter().find_map(|r| r.parse::<usize>().ok()).and_then(|n| n.checked_sub(1)));
+    // O jogo espera pela mão: estes quatro apertos valem por um instante, até alguém usá-los.
+    let apertos = [intencao.interagir, intencao.alternativa, intencao.usar, intencao.empurrar];
+    let mut valem = [false; 4];
+    for i in 0..4 {
+        valem[i] = adiantados[i].passar(apertos[i], !sobrou[i], dt);
+    }
+    [intencao.interagir, intencao.alternativa, intencao.usar, intencao.empurrar] = valem;
     intencao.mover = mover.clamp_length_max(1.0);
     intencao.olhar = olhar;
     intencao.correr = correr;
     intencao.devagar = devagar && !correr;
+}
+
+/// Aperto que espera a sua vez: vale por um instante depois de dado, até alguém usá-lo.
+/// Apertar E no fim de um gesto não se perde; apertar muito antes, sim.
+#[derive(Default, Clone, Copy)]
+pub struct Adiantado(f32);
+
+impl Adiantado {
+    pub const VALE: f32 = 0.15;
+
+    /// `apertou` neste quadro; `usado` diz que alguém gastou o aperto no quadro anterior.
+    /// Devolve se o botão ainda vale como apertado.
+    pub fn passar(&mut self, apertou: bool, usado: bool, dt: f32) -> bool {
+        if usado {
+            self.0 = 0.0;
+        }
+        self.0 = if apertou { Self::VALE } else { (self.0 - dt).max(0.0) };
+        self.0 > 0.0
+    }
+}
+
+/// Perdão de mira: o alvo que estava ao alcance há um instante ainda conta.
+#[derive(Default, Clone, Copy)]
+pub struct Perdao(Option<(Entity, f32)>);
+
+impl Perdao {
+    pub const VALE: f32 = 0.12;
+
+    /// Dado o alvo deste quadro, devolve o que vale: ele mesmo, ou o de há pouco.
+    pub fn alvo(&mut self, agora: f32, visto: Option<Entity>) -> Option<Entity> {
+        match visto {
+            Some(alvo) => {
+                self.0 = Some((alvo, agora));
+                Some(alvo)
+            }
+            None => self.0.filter(|(_, quando)| agora - quando <= Self::VALE).map(|(alvo, _)| alvo),
+        }
+    }
 }
 
 /// Um toque do roteiro: o nome do botão e por quantos segundos fica apertado (`e`, `guardar*1.5`).
@@ -412,6 +460,35 @@ mod testes {
             assert_eq!(acao as usize, i, "{acao:?} fora de ordem: segurar um botão leria outro");
         }
         assert_eq!((toque("guardar*1.5"), toque("e")), (("guardar", 1.5), ("e", 0.0)));
+    }
+
+    #[test]
+    fn o_aperto_adiantado_espera_a_mao_mas_nao_para_sempre() {
+        // A mão fica ocupada por `gesto` segundos depois do aperto; quem consome é o gesto seguinte.
+        let executa = |gesto: f32| {
+            let (mut botao, dt) = (Adiantado::default(), 1.0 / 60.0);
+            let mut vale = botao.passar(true, false, dt);
+            let mut t = 0.0;
+            while t < gesto {
+                t += dt;
+                vale = botao.passar(false, false, dt);
+            }
+            vale
+        };
+        assert!(executa(0.1), "a 0,1 s do fim do gesto o aperto ainda vale");
+        assert!(!executa(0.3), "a 0,3 s já não");
+        // Usado uma vez, não dispara de novo no quadro seguinte.
+        let mut botao = Adiantado::default();
+        assert!(botao.passar(true, false, 0.016));
+        assert!(!botao.passar(false, true, 0.016));
+    }
+
+    #[test]
+    fn a_mira_perdoa_um_instante() {
+        let (mut perdao, a) = (Perdao::default(), Entity::from_raw_u32(3).unwrap());
+        assert_eq!(perdao.alvo(1.0, Some(a)), Some(a));
+        assert_eq!(perdao.alvo(1.1, None), Some(a), "saiu da mira há um décimo: ainda conta");
+        assert_eq!(perdao.alvo(1.2, None), None);
     }
 
     #[test]

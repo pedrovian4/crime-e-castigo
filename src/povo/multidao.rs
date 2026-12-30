@@ -450,6 +450,7 @@ pub(crate) fn contato(
     mut empurroes: MessageWriter<Empurrao>,
     mut conversa: ResMut<Conversa>,
     mut sorte: Local<Option<Sorte>>,
+    mut perdao: Local<crate::interface::entrada::Perdao>,
 ) {
     if fim.0.is_some() {
         return;
@@ -552,7 +553,8 @@ pub(crate) fn contato(
         }
     }
 
-    let Some((_, entidade)) = interlocutor else { return };
+    // Quem estava de frente há um instante ainda ouve o chamado.
+    let Some(entidade) = perdao.alvo(agora, interlocutor.map(|(_, entidade)| entidade)) else { return };
     let Ok((_, mut p, t)) = gente.get_mut(entidade) else { return };
     if dicas.e.is_some() || conversa.aberta() {
         return;

@@ -21,6 +21,10 @@ Uso: crime-e-castigo [opções]
   --retratos S,S  joga normalmente, fotografa nesses instantes (em segundos) e sai
   --passeio       o jogador anda sozinho para a frente (para conferir o passo)
   --aqui X,Z,G    começa nesse ponto do mapa, virado G graus (0 olha para -Z, 90 para -X)
+  --nova          começa do zero, sem continuar a vida guardada
+  --salvo ARQ     guarda e retoma a vida nesse arquivo (o de costume fica em ~/.local/share)
+  --diario        anota a partida em ./diario (decisões, ações, vazios); nada sai do computador
+  --fps           mostra os quadros por segundo no canto
   --bolsos        deixa escrito no canto o que vai nos bolsos (sem isso, só com o casaco aberto)
   --toques LISTA  aperta botões sozinho: instante:botão separados por vírgula, com os botões
                   e, q, f, usar, atirar, guardar, tab, cima, baixo, mapa, hora, proximo,
@@ -70,6 +74,14 @@ pub struct Config {
     pub toques: Vec<(f32, String)>,
     /// A lista do que vai nos bolsos fica sempre escrita no canto.
     pub bolsos: bool,
+    /// Anota a partida em `diario/`, para medir o ritmo depois.
+    pub diario: bool,
+    /// Mostra os quadros por segundo no canto.
+    pub fps: bool,
+    /// Arquivo onde guardar a vida, em vez do lugar de costume; vale até nas partidas de teste.
+    pub salvo: Option<String>,
+    /// Começa do zero, sem ler a vida guardada.
+    pub nova: bool,
     /// Evento em que a história começa; os anteriores contam como acontecidos.
     pub capitulo: Option<String>,
 }
@@ -100,6 +112,10 @@ impl Default for Config {
             aqui: None,
             toques: Vec::new(),
             bolsos: false,
+            diario: false,
+            fps: false,
+            salvo: None,
+            nova: false,
             capitulo: None,
         }
     }
@@ -165,6 +181,10 @@ impl Config {
                 "--em" => c.em = Some(args.next().ok_or("--em precisa do nome de um lugar")?),
                 "--passeio" => c.passeio = true,
                 "--bolsos" => c.bolsos = true,
+                "--diario" => c.diario = true,
+                "--fps" => c.fps = true,
+                "--nova" => c.nova = true,
+                "--salvo" => c.salvo = Some(args.next().ok_or("--salvo precisa do caminho de um arquivo")?),
                 "--aqui" => {
                     let numeros: Vec<f32> = args.next().unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
                     let [x, z, graus] = numeros[..] else { return Err("--aqui precisa de X,Z,GRAUS".into()) };

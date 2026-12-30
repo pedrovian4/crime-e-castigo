@@ -130,7 +130,7 @@ struct Escolha {
 
 /// Outros sistemas (vibração, áudio, NPCs) ouvem isto sem conhecer o arquivo de eventos.
 #[derive(Message)]
-pub struct EventoOcorreu;
+pub struct EventoOcorreu(pub String);
 
 #[derive(Resource, Default)]
 pub struct Historia {
@@ -166,6 +166,9 @@ pub struct Historia {
     pub dica: Option<String>,
     /// A pergunta aberta e as que esperam a vez.
     escolha: Option<Escolha>,
+    /// Quando a pergunta apareceu, e a resposta dada neste quadro com o tempo que levou.
+    perguntou_em: f32,
+    pub decidiu: Option<(String, f32)>,
     espera: VecDeque<Escolha>,
     /// De onde sai a sorte desta abertura do jogo.
     pub semente: u64,
@@ -173,6 +176,19 @@ pub struct Historia {
     pub partida: Option<(Vec2, Vec2)>,
     /// Vida nova: as mãos e os bolsos voltam vazios.
     pub limpar: bool,
+}
+
+/// O que da história vai para o arquivo. O roteiro não vai: vem sempre de `eventos.ron`.
+#[derive(serde::Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct HistoriaGuardada {
+    /// Cada evento ocorrido: há quantos segundos de jogo aberto, e em que hora do relógio.
+    ocorridos: Vec<(String, f32, f32)>,
+    objetivo: String,
+    destino: Option<(f32, f32)>,
+    elenco: Vec<(String, String)>,
+    semente: u64,
+    /// As perguntas à espera de resposta, a aberta primeiro: título e opções.
+    perguntas: Vec<(String, Vec<(String, String)>)>,
 }
 
 #[derive(Default, Clone)]
@@ -215,6 +231,42 @@ impl Historia {
         (self.semente, self.limpar) = (semente, true);
     }
 
+    /// O que guardar. Os tempos vão como "há quantos segundos", para valerem noutra abertura.
+    pub fn guardar(&self, agora: f32) -> HistoriaGuardada {
+        let mut ocorridos: Vec<_> = self.ocorridos.iter().map(|(id, (quando, horas))| (id.clone(), agora - quando, *horas)).collect();
+        ocorridos.sort_by(|a, b| a.0.cmp(&b.0));
+        HistoriaGuardada {
+            ocorridos,
+            objetivo: self.objetivo.clone(),
+            destino: self.destino.map(|d| (d.x, d.y)),
+            elenco: self.elenco.clone(),
+            semente: self.semente,
+            perguntas: self.escolha.iter().chain(&self.espera).map(|e| (e.titulo.clone(), e.opcoes.clone())).collect(),
+        }
+    }
+
+    /// Retoma de onde parou. Evento guardado que o roteiro já não tem é ignorado, com aviso.
+    pub fn restaurar(&mut self, guardada: HistoriaGuardada, agora: f32) {
+        *self = Self::nova(std::mem::take(&mut self.roteiro), std::mem::take(&mut self.lugares));
+        for (id, ha, horas) in guardada.ocorridos {
+            if self.roteiro.iter().any(|e| e.id == id) {
+                self.ocorridos.insert(id, (agora - ha, horas));
+            } else {
+                warn!("história: o evento guardado {id} não existe mais no roteiro");
+            }
+        }
+        let ocorridos = &self.ocorridos;
+        self.pendentes.retain(|e| !ocorridos.contains_key(&e.id));
+        (self.objetivo, self.elenco, self.semente) = (guardada.objetivo, guardada.elenco, guardada.semente);
+        self.destino = guardada.destino.map(|(x, z)| Vec2::new(x, z));
+        self.espera = guardada.perguntas.into_iter().map(|(titulo, opcoes)| Escolha { titulo, opcoes, cursor: 0 }).collect();
+    }
+
+    /// Este evento, ao ocorrer, deu um objetivo novo: é hora de gravar.
+    pub fn muda_objetivo(&self, id: &str) -> bool {
+        self.roteiro.iter().any(|e| e.id == id && e.acoes.iter().any(|a| matches!(a, Acao::Objetivo(_))))
+    }
+
     pub fn registrar(&mut self, fato: &str) {
         self.fatos.insert(fato.to_string());
     }
@@ -242,6 +294,7 @@ impl Historia {
         if let Some(k) = botoes.decidido(e.cursor, e.opcoes.len()) {
             let fato = e.opcoes[k].1.clone();
             self.escolha = None;
+            self.decidiu = Some((fato.clone(), self.perguntou_em));
             self.fatos.insert(fato);
         }
     }
@@ -252,6 +305,7 @@ impl Historia {
         // A pergunta só aparece depois de lida a última legenda.
         if self.escolha.is_none() && !s.lendo {
             self.escolha = self.espera.pop_front();
+            self.perguntou_em = s.agora;
         }
         let mut novos = Vec::new();
         let mut interagiu = s.interagiu;
@@ -627,6 +681,7 @@ fn avancar(
     mut conversa: ResMut<Conversa>,
     mut dicas: ResMut<Dicas>,
     mut avisos: MessageWriter<EventoOcorreu>,
+    mut notas: MessageWriter<crate::diario::Nota>,
     mut sons: MessageWriter<Som>,
     mut viagens: MessageWriter<Viagem>,
 ) {
@@ -645,6 +700,9 @@ fn avancar(
     if historia.escolhendo() {
         conversa.encerrar();
         historia.responder(intencao.tomar_menu());
+        if let Some((fato, desde)) = historia.decidiu.take() {
+            notas.write(crate::diario::Nota::Escolha { fato, demorou: tempo.elapsed_secs() - desde });
+        }
     }
     let (jogador, transform) = *jogador;
     let situacao = Situacao {
@@ -662,7 +720,7 @@ fn avancar(
     };
     for id in historia.avancar(&situacao) {
         info!("evento: {id}");
-        avisos.write(EventoOcorreu);
+        avisos.write(EventoOcorreu(id));
     }
     if historia.usou_botao {
         intencao.interagir = false;
@@ -1244,6 +1302,35 @@ mod testes {
         assert!(!h.ocorreu("mae") && !h.ocorreu("relogio") && !h.ocorreu("enterro"));
         assert_eq!((h.palco("porfiri_1"), h.palco("crime"), h.palco("vespera"), h.palco("aceitou")), (Some("delegacia"), Some("velha"), None, Some("palais")));
         assert!(h.saltar("nao_existe", &Situacao::default()).is_err());
+    }
+
+    #[test]
+    fn salvar_e_carregar_em_cada_capitulo_da_a_mesma_historia() {
+        let (eventos, lugares) = do_jogo();
+        for capitulo in &eventos {
+            let mut h = Historia::nova(eventos.clone(), lugares.clone());
+            h.saltar(&capitulo.id, &Situacao { agora: 500.0, relogio: 43.0, semente: semente_da_vida(semente_com(true), 1), ..default() }).unwrap();
+            let guardada = h.guardar(620.0);
+            // Vai ao arquivo e volta, numa abertura do jogo que só tem dez segundos.
+            let guardada: HistoriaGuardada = ron::from_str(&ron::to_string(&guardada).unwrap()).unwrap();
+            let mut outra = Historia::nova(eventos.clone(), lugares.clone());
+            outra.restaurar(guardada.clone(), 10.0);
+            let ids = |h: &Historia| h.pendentes.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+            assert_eq!(ids(&outra), ids(&h), "{}: os pendentes mudaram", capitulo.id);
+            assert_eq!((&outra.objetivo, outra.destino, &outra.elenco, outra.semente), (&h.objetivo, h.destino, &h.elenco, h.semente), "{}", capitulo.id);
+            assert_eq!(outra.guardar(10.0), guardada, "{}: o que foi guardado volta igual", capitulo.id);
+            for (id, (quando, horas)) in &h.ocorridos {
+                let (la, horas_la) = outra.ocorridos[id];
+                assert!(((620.0 - quando) - (10.0 - la)).abs() < 1e-3 && *horas == horas_la, "{id}: o tempo desde o evento mudou");
+            }
+        }
+        // Evento que saiu do roteiro some sem derrubar nada, e a pergunta aberta volta a esperar.
+        let mut h = Historia::nova(eventos.clone(), lugares.clone());
+        let mut guardada = h.guardar(0.0);
+        guardada.ocorridos.push(("evento_que_nao_existe".into(), 3.0, 1.0));
+        guardada.perguntas.push(("E agora?".into(), vec![("Ficar".into(), "ficou".into())]));
+        h.restaurar(guardada, 0.0);
+        assert!(!h.ocorreu("evento_que_nao_existe") && h.pendentes.len() == eventos.len() && h.espera.len() == 1);
     }
 
     #[test]
