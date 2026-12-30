@@ -48,7 +48,7 @@ RIG = "game_engine"
 
 # camada padrão de cada tipo de peça (quem tem número maior cobre quem tem menor)
 CAMADA = {"corpo": 0, "olhos": 0, "sobrancelha": 0, "cilios": 0, "boca": 0, "cabelo": 1, "barba": 1, "roupa": 3}
-RUGOSIDADE = {"corpo": 0.62, "olhos": 0.25, "sobrancelha": 0.7, "cilios": 0.7, "boca": 0.35, "cabelo": 0.55, "barba": 0.6,
+RUGOSIDADE = {"corpo": 0.62, "olhos": 0.12, "sobrancelha": 0.7, "cilios": 0.7, "boca": 0.35, "cabelo": 0.55, "barba": 0.6,
               "roupa": 0.9}
 DENTES, LINGUA = "teeth/teeth_base", "tongue/tongue01"      # peças do próprio MakeHuman (CC0), para a boca aberta
 TIPOS_ALFA = ("cabelo", "barba", "sobrancelha", "cilios")
@@ -323,6 +323,10 @@ def montar_pecas(p, idx, nome="", pasta_tex=None):
     ops_olhos = p.get("olhos_ops")
     if ops_olhos is None and p.get("olhos", "brown") == "brown":
         ops_olhos = [("trocar_matiz", 0.02, (0.36, 0.22, 0.12), {"largura": 0.09, "sat_min": 0.25})]
+    # a órbita faz sombra no globo, e nenhuma sombra do jogo tem resolução para isso: vai pintada
+    ops_olhos = list(ops_olhos or []) + [("multiplicar", (0.84, 0.80, 0.77))]
+    registrar("olhos: " + ", ".join("raio %.1f mm, desvio da esfera %.2f mm" % (r * 1000, d * 1000)
+                                    for _c, r, d in rostos.girar_olhos(obj)))
     pecas.append(Peca(obj, "olhos", "olhos", tex=dif, cor=cor, ops=ops_olhos, grupo="rosto", alfa=False))
 
     def veste_simples(defn, tipo, tipo_mpfb, grupo, cor_padrao=None):
@@ -380,9 +384,9 @@ def montar_pecas(p, idx, nome="", pasta_tex=None):
     if cil:
         veste_simples(cil, "cilios", "Eyelashes", "rosto")
     # dentes e língua: escondidos com a boca fechada, aparecem no alvo "boca"
-    veste_simples({"asset": p.get("dentes", DENTES), "max_tris": 1100, "sem_oclusao": True, "alfa": False, "sem_normal": True},
+    veste_simples({"asset": p.get("dentes", DENTES), "max_tris": 1100, "ops": [("multiplicar", (0.68, 0.60, 0.46))], "sem_oclusao": True, "alfa": False, "sem_normal": True},
                   "boca", "Teeth", "rosto")
-    veste_simples({"asset": LINGUA, "max_tris": 260, "sem_oclusao": True, "alfa": False, "sem_normal": True},
+    veste_simples({"asset": LINGUA, "max_tris": 260, "ops": [("multiplicar", (0.6, 0.5, 0.5))], "sem_oclusao": True, "alfa": False, "sem_normal": True},
                   "boca", "Tongue", "rosto")
     da_boca = [q for q in pecas if q.tipo == "boca"]
     if len(da_boca) == 2:
@@ -1548,7 +1552,7 @@ def textura_da_peca(p, lado, semente):
     return arr
 
 
-def criar_material(nome, cor_png, normal_png, alfa, rug, dupla_face):
+def criar_material(nome, cor_png, normal_png, alfa, rug, dupla_face, rug_png=None):
     mat = bpy.data.materials.new(nome)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -1570,6 +1574,16 @@ def criar_material(nome, cor_png, normal_png, alfa, rug, dupla_face):
         nm.location = (-300, -100)
         nt.links.new(tn.outputs["Color"], nm.inputs["Color"])
         nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+    if rug_png:
+        tr = nt.nodes.new("ShaderNodeTexImage")
+        tr.image = bpy.data.images.load(rug_png, check_existing=True)
+        tr.image.colorspace_settings.name = "Non-Color"
+        tr.location = (-700, -400)
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        sep.location = (-300, -400)
+        nt.links.new(tr.outputs["Color"], sep.inputs["Color"])
+        nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+        nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
     mat.use_backface_culling = not dupla_face
     mat["alfa_mask"] = bool(alfa)
     return mat
@@ -1592,46 +1606,78 @@ def agrupar_roupas(pecas, max_grupos=4):
             p.grupo = "roupa%d" % (i + 1) if i < vagas - 1 else "roupa%d" % vagas
 
 
+def arrumar_grupo(lista):
+    """(peças em ordem, retângulo de cada uma em 0..1) dentro da textura do grupo. Dentes e língua quase não
+    aparecem: dividem UMA célula, para olhos, sobrancelhas e cílios não perderem resolução por causa deles."""
+    miudos = [p for p in lista if p.tipo == "boca"]
+    if len(miudos) == len(lista):
+        miudos = []
+    lista = [p for p in lista if p not in miudos] + miudos
+    n = len(lista) - len(miudos) + bool(miudos)
+    cols, lins = tx.grade(n)
+    celulas = [((i % cols) / cols, (i // cols) / lins, (i % cols + 1) / cols, (i // cols + 1) / lins) for i in range(n)]
+    if miudos:
+        x0, y0, x1, y1 = celulas.pop()
+        passo = (y1 - y0) / len(miudos)
+        celulas += [(x0, y0 + k * passo, x1, y0 + (k + 1) * passo) for k in range(len(miudos))]
+    return lista, celulas
+
+
 def materiais_perto(pecas, nome, pasta_tex, lado=LADO_PERTO):
-    """Um material por grupo; grupo com várias peças vira atlas em grade."""
+    """Quatro materiais por pessoa: pele, rosto, pelos e roupa. Cada material é um desenho a mais por
+    pessoa na placa, então os grupos de roupa dividem um atlas só, cada um com a resolução que teria
+    sozinho. Peça com recorte (renda, franja) fica à parte: levaria o casaco inteiro para o caminho lento."""
     agrupar_roupas(pecas)
     grupos = {}
     for p in pecas:
         grupos.setdefault(p.grupo, []).append(p)
-    resumo = []
+    materiais = {}
     for g, lista in grupos.items():
         alfa = any(p.alfa for p in lista)
-        # dentes e língua quase não aparecem: dividem UMA célula do atlas, para olhos, sobrancelhas e
-        # cílios não perderem resolução por causa deles
-        layout = None
-        miudos = [p for p in lista if p.tipo == "boca"]
-        if miudos and len(miudos) < len(lista):
-            lista = [p for p in lista if p.tipo != "boca"] + miudos
+        chave = g
+        if all(p.tipo == "roupa" for p in lista):
+            chave = "roupa_recorte" if alfa else "roupa"
+        materiais.setdefault(chave, []).append(lista)
+    resumo = []
+    for g, partes in materiais.items():
+        # onde fica cada grupo no atlas: dois lado a lado, três com o maior na largura toda, quatro em 2×2
+        k = len(partes)
+        cols, lins = {1: (1, 1), 2: (2, 1), 3: (2, 2)}.get(k) or tx.grade(k)
+        areas = [((i % cols) / cols, (i // cols) / lins, (i % cols + 1) / cols, (i // cols + 1) / lins) for i in range(k)]
+        if k == 3:
+            areas = [(0.0, 0.0, 1.0, 0.5), (0.0, 0.5, 0.5, 1.0), (0.5, 0.5, 1.0, 1.0)]
+        lista, layout = [], []
+        for parte, (ax0, ay0, ax1, ay1) in zip(partes, areas):
+            ordem, celulas = arrumar_grupo(parte)
+            lista += ordem
+            layout += [(ax0 + x0 * (ax1 - ax0), ay0 + y0 * (ay1 - ay0), ax0 + x1 * (ax1 - ax0), ay0 + y1 * (ay1 - ay0))
+                       for x0, y0, x1, y1 in celulas]
+        larg, alto = lado * cols, lado * lins
+        alfa = any(p.alfa for p in lista)
         imgs = [textura_da_peca(p, lado, semente=semente_de(nome, p.nome)) for p in lista]
-        if miudos and len(miudos) < len(lista):
-            cols, lins = tx.grade(len(lista) - len(miudos) + 1)
-            celulas = [((i % cols) / cols, (i // cols) / lins, (i % cols + 1) / cols, (i // cols + 1) / lins)
-                       for i in range(len(lista) - len(miudos) + 1)]
-            x0, y0, x1, y1 = celulas.pop()
-            passo = (y1 - y0) / len(miudos)
-            layout = celulas + [(x0, y0 + k * passo, x1, y0 + (k + 1) * passo) for k in range(len(miudos))]
-        atlas, rets = tx.montar_atlas(imgs, lado, layout=layout)
-        for p, r in zip(lista, rets):
-            if len(lista) > 1:
+        atlas, rets = tx.montar_atlas(imgs, larg, layout=layout, alto=alto)
+        if len(lista) > 1:
+            for p, r in zip(lista, rets):
                 remapear_uv(p.obj, r)
-        tem_normal = any(p.normal for p in lista)
         cor_arq = os.path.join(pasta_tex, "%s_%s.%s" % (nome, g, "png" if alfa else "jpg"))
         tx.gravar(atlas, cor_arq, alfa=alfa)
         nor_arq = None
-        if tem_normal:
+        if any(p.normal for p in lista):
             ns = [ler_normal(p.normal, lado) for p in lista]
             for n_ in ns:
                 n_[..., 3] = 1.0
-            natlas, _ = tx.montar_atlas(ns, lado, layout=layout)
+            natlas, _ = tx.montar_atlas(ns, larg, layout=layout, alto=alto)
             nor_arq = tx.gravar(natlas, os.path.join(pasta_tex, "%s_%s_normal.png" % (nome, g)), alfa=False)
+        # olho molhado ao lado de sobrancelha seca, bota ao lado de casaco: a aspereza de cada peça vai
+        # numa texturinha (canal G, como manda o glTF)
         rug = sum(p.rug for p in lista) / len(lista)
+        rug_arq = None
+        if max(p.rug for p in lista) - min(p.rug for p in lista) > 0.02:
+            lisas = [tx.cor_solida((1.0, p.rug, 0.0), 4) for p in lista]
+            ratlas, _ = tx.montar_atlas(lisas, 64 * cols, margem=0, layout=layout, alto=64 * lins)
+            rug_arq = tx.gravar(ratlas, os.path.join(pasta_tex, "%s_%s_aspereza.png" % (nome, g)), alfa=False)
         dupla = any(p.tipo != "corpo" and p.tipo != "olhos" for p in lista)
-        mat = criar_material("%s_%s" % (nome, g), cor_arq, nor_arq, alfa, rug, dupla)
+        mat = criar_material("%s_%s" % (nome, g), cor_arq, nor_arq, alfa, rug, dupla, rug_arq)
         for p in lista:
             p.obj.data.materials.clear()
             p.obj.data.materials.append(mat)
@@ -1788,13 +1834,51 @@ def por_na_altura(arm, malhas, z_cranio, altura):
 
 # ====================================================================== 7. exportar
 
-def exportar(arm, malha, destino, alvos=False):
+def separar_vivas(malha):
+    """Parte a malha em duas: a que as expressões mexem (com alvos) e o resto. A placa soma os alvos em cada
+    vértice da malha, e não há por que fazer isso em casaco e bota. As normais da divisa são as de antes do
+    corte, para a emenda não aparecer. Devolve (viva, quieta ou None)."""
+    viva = rostos.faces_vivas(malha)
+    if viva.all():
+        return malha, None
+    me = malha.data
+    normais = np.zeros(len(me.loops) * 3, np.float32)
+    me.corner_normals.foreach_get("vector", normais)
+    me.attributes.new("normal_antiga", "FLOAT_VECTOR", "CORNER").data.foreach_set("vector", normais)
+    quieta = malha.copy()
+    quieta.data = me.copy()
+    quieta.name = quieta.data.name = malha.name + "_corpo"
+    bpy.context.scene.collection.objects.link(quieta)
+    for obj, fora in ((malha, ~viva), (quieta, viva)):
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[bm.faces[int(i)] for i in np.nonzero(fora)[0]], context="FACES")
+        bm.to_mesh(obj.data)
+        bm.free()
+        # material que ficou sem faces não pode ir para o arquivo
+        usados = {pol.material_index for pol in obj.data.polygons}
+        for i in reversed(range(len(obj.data.materials))):
+            if i not in usados:
+                obj.data.materials.pop(index=i)
+        a = obj.data.attributes["normal_antiga"]
+        n = np.zeros(len(obj.data.loops) * 3, np.float32)
+        a.data.foreach_get("vector", n)
+        obj.data.attributes.remove(a)
+        obj.data.normals_split_custom_set(n.reshape(-1, 3).tolist())
+        obj.data.update()
+    rostos.limpar(quieta)
+    return malha, quieta
+
+
+def exportar(arm, malhas, destino, alvos=False):
     for o in bpy.context.scene.objects:
         o.select_set(False)
     arm.select_set(True)
-    malha.select_set(True)
+    for malha in malhas:
+        malha.select_set(True)
     bpy.context.view_layer.objects.active = arm
-    tem_normal = any(any(n.type == "NORMAL_MAP" for n in s.material.node_tree.nodes) for s in malha.material_slots)
+    tem_normal = any(any(n.type == "NORMAL_MAP" for n in s.material.node_tree.nodes) for m in malhas for s in m.material_slots)
     bpy.ops.export_scene.gltf(
         filepath=destino, export_format="GLB", use_selection=True, export_yup=True,
         export_apply=False, export_skins=True, export_animations=False,
@@ -1808,7 +1892,7 @@ def exportar(arm, malha, destino, alvos=False):
         export_draco_mesh_compression_enable=False, export_meshopt_compression_enable=False,
         export_use_gltfpack=False, export_attributes=False, export_leaf_bone=False,
         check_existing=False)
-    consertar_glb(destino, {s.material.name: bool(s.material.get("alfa_mask")) for s in malha.material_slots})
+    consertar_glb(destino, {s.material.name: bool(s.material.get("alfa_mask")) for m in malhas for s in m.material_slots})
 
 
 def consertar_glb(caminho, alfa_por_material):
@@ -1895,16 +1979,19 @@ def montar(nome, salvar_blend=False, fazer_longe=True):
         n_tris(malha), len(malha.material_slots), infl, erro, s, est["sem_peso"]))
     for g, nomes, alfa, nor in resumo:
         registrar("  material %-8s alfa=%s normal=%s: %s" % (g, alfa, nor, ", ".join(nomes)))
-    # rostos vivos: os deslocamentos guardados viram os quatro alvos de forma, já na escala final
+    # rostos vivos: os deslocamentos guardados viram alvos de forma, já na escala final
+    total = n_tris(malha)
+    malha, quieta = separar_vivas(malha)
+    registrar("com alvos: %d de %d tris" % (n_tris(malha), total))
     medidas = rostos.virar_alvos(malha, s)
     registrar("alvos: " + ", ".join("%s %d vértices, máx %.1f mm" % (k, medidas[k][0], medidas[k][1] * 1000) for k in rostos.NOMES))
 
     destino = os.path.join(ambiente.SAIDA, nome + ".glb")
-    exportar(arm, malha, destino, alvos=True)
+    exportar(arm, [malha] + ([quieta] if quieta else []), destino, alvos=True)
     registrar("exportado", destino, "%.2f MB" % (os.path.getsize(destino) / 1e6))
     if malha_longe is not None:
         destino_l = os.path.join(ambiente.SAIDA, nome + "_longe.glb")
-        exportar(arm, malha_longe, destino_l)
+        exportar(arm, [malha_longe], destino_l)
         registrar("longe: %d tris; exportado %s %.2f MB" % (n_tris(malha_longe), destino_l, os.path.getsize(destino_l) / 1e6))
 
     with open(os.path.join(pasta, "usados.json"), "w", encoding="utf-8") as f:

@@ -8,3 +8,5 @@ pub mod esqueleto;
 pub mod falas;
 pub mod gente;
 pub mod multidao;
+pub mod olhar;
+pub mod rosto;

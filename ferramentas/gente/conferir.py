@@ -26,11 +26,12 @@ import personagens  # noqa: E402
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 SAIDA = os.path.join(RAIZ, "assets", "gente")
 
-LIMITE = {"perto": dict(tris=30000, mats=7, tex=1024),
+LIMITE = {"perto": dict(tris=30000, mats=5, tex=2048),
           "medio": dict(tris=9000, tris_min=7000, mats=1, tex=1024),
           "longe": dict(tris=4000, mats=4, tex=512)}
 SUFIXOS = ("", "_medio", "_longe")
-ALVOS = ("piscar", "boca", "sorriso", "cenho")      # = rostos.NOMES (rostos.py não é importado: ele puxa o bpy)
+ALVOS = ("piscar", "boca", "sorriso", "cenho", "bico", "larga", "fechada", "aflicao", "espanto", "nojo",
+         "olho_esq", "olho_dir", "olho_cima", "olho_baixo")      # = rostos.NOMES (rostos.py não é importado: ele puxa o bpy)
 # enquanto os rostos vivos não tiverem sido gerados para todos, a falta de alvos é só anotada
 ALVOS_OBRIGATORIOS = True
 
@@ -113,6 +114,7 @@ def medir(caminho):
     # malha
     tris, vmin, vmax = 0, np.full(3, 1e9), np.full(3, -1e9)
     max_infl, erro_peso, conj_extra, morph = 0, 0.0, False, False
+    malhas_com_alvos = 0
     alvos_por_prim, attrs_alvo, desl_max, mexem, esparsos = [], set(), {}, {}, 0
     nomes_alvo, pesos_alvo = None, None
     nos_malha = [i for i, n in enumerate(g.nodes) if n.mesh is not None]
@@ -121,10 +123,14 @@ def medir(caminho):
         extras = g.meshes[n.mesh].extras or {}
         if "targetNames" in extras:
             nomes_alvo = list(extras["targetNames"])
+        # só a malha do rosto traz alvos; a do corpo (roupa, mãos) vem sem nenhum
+        tem_alvos = any(pr.targets for pr in g.meshes[n.mesh].primitives)
+        malhas_com_alvos += tem_alvos
         if g.meshes[n.mesh].weights:
             pesos_alvo = list(g.meshes[n.mesh].weights)
         for pr in g.meshes[n.mesh].primitives:
-            alvos_por_prim.append(len(pr.targets or []))
+            if tem_alvos:
+                alvos_por_prim.append(len(pr.targets or []))
             for k, alvo in enumerate(pr.targets or []):
                 alvo = alvo if isinstance(alvo, dict) else {a: getattr(alvo, a) for a in ("POSITION", "NORMAL", "TANGENT") if getattr(alvo, a, None) is not None}
                 attrs_alvo.update(alvo.keys())
@@ -153,6 +159,7 @@ def medir(caminho):
                 r["erros"].append("primitiva sem pesos")
             if pr.extensions:
                 r["erros"].append("extensão em primitiva: %s" % list(pr.extensions))
+    r["malhas"], r["malhas_com_alvos"] = len(nos_malha), malhas_com_alvos
     r["alvos"] = dict(por_primitiva=alvos_por_prim, nomes=nomes_alvo, pesos=pesos_alvo, atributos=sorted(attrs_alvo),
                       desl_max=[desl_max.get(k, 0.0) for k in range(max(alvos_por_prim or [0]))],
                       mexem=[mexem.get(k, 0) for k in range(max(alvos_por_prim or [0]))], esparsos=esparsos)
@@ -236,7 +243,7 @@ def medir(caminho):
         r["erros"].append("nós soltos: %s" % extras)
     if r["n_skins"] != 1:
         r["erros"].append("%d esqueletos" % r["n_skins"])
-    if len(nos_malha) != 1:
+    if len(nos_malha) != 1 and not (nivel == "perto" and len(nos_malha) == 2 and malhas_com_alvos == 1):
         r["erros"].append("%d malhas" % len(nos_malha))
     return r
 
@@ -376,20 +383,29 @@ def main():
     L.append("")
     if com_alvos:
         L.append("## Rostos vivos\n")
-        L.append("O arquivo de perto traz quatro alvos de forma (morph targets do glTF), nesta ordem e com estes nomes "
-                 "em `meshes[0].extras.targetNames`:\n")
+        L.append("O arquivo de perto traz alvos de forma (morph targets do glTF), com estes nomes em "
+                 "`extras.targetNames` da malha do rosto (o jogo os acha pelo nome):\n")
         L.append("| Índice | Nome | O que faz |")
         L.append("|---:|---|---|")
         for k, (nome, que) in enumerate((("piscar", "as duas pálpebras fechadas"),
                                          ("boca", "boca aberta como numa vogal, queixo um pouco caído"),
                                          ("sorriso", "cantos da boca puxados para cima e para os lados"),
-                                         ("cenho", "sobrancelhas franzidas"))):
+                                         ("cenho", "sobrancelhas franzidas"),
+                                         ("bico", "lábios juntos e para a frente: O, U"),
+                                         ("larga", "lábios esticados: E, I, S"),
+                                         ("fechada", "lábios apertados: M, B, P"),
+                                         ("aflicao", "testa erguida no meio, cantos da boca caídos"),
+                                         ("espanto", "sobrancelhas no alto, olhos arregalados"),
+                                         ("nojo", "nariz franzido, lábio de cima erguido"),
+                                         ("olho_esq", "globos dos olhos 30° para a esquerda da pessoa"),
+                                         ("olho_dir", "globos dos olhos 30° para a direita da pessoa"),
+                                         ("olho_cima", "globos dos olhos 22° para cima"),
+                                         ("olho_baixo", "globos dos olhos 22° para baixo"))):
             L.append("| %d | `%s` | %s |" % (k, nome, que))
         L.append("")
-        L.append("- Peso 0 é o rosto em repouso, peso 1 é a expressão inteira. Os quatro podem ser somados (piscar "
+        L.append("- Peso 0 é o rosto em repouso, peso 1 é a expressão inteira. Todos podem ser somados (piscar "
                  "sorrindo, falar de cenho franzido).")
-        L.append("- Todas as primitivas da malha declaram os mesmos quatro alvos; as que não se mexem (roupa, quase "
-                 "todo o corpo) têm deslocamento zero. Os alvos só têm POSITION, sem NORMAL nem TANGENT: a luz do "
+        L.append("- O arquivo tem duas malhas: a do rosto, com os alvos, e a do corpo (roupa, mãos), sem nenhum. Os alvos só têm POSITION, sem NORMAL nem TANGENT: a luz do "
                  "rosto não acompanha a expressão, o que em deslocamentos deste tamanho não se nota.")
         L.append("- São unidades de expressão do próprio MakeHuman (fechar o olho, abrir a boca, puxar o canto da "
                  "boca, baixar a sobrancelha), somadas por `ferramentas/gente/rostos.py`. Cílios e sobrancelhas "
@@ -480,7 +496,7 @@ def main():
              "`fotos/gente/folha.jpg` e `fotos/gente/folha_longe.jpg`%s%s, todas renderizadas a partir do `.glb` "
              "exportado.\n" % (
                  ", `fotos/gente/<nome>_medio.png` e `fotos/gente/folha_medio.jpg`" if medio else "",
-                 ", `fotos/gente/rostos.jpg` (as quatro expressões a 100%)" if com_alvos else ""))
+                 ", `fotos/gente/rostos.jpg` (cada alvo a 100%)" if com_alvos else ""))
     L.append("## Limitações conhecidas\n")
     L.append("- Cabelo, barba e sobrancelha são placas com alfa em MASK: de perto a borda é dura e as mechas parecem "
              "recortadas. É o preço de não usar BLEND.")

@@ -1,5 +1,5 @@
 """Folha de prévia dos rostos vivos: cada personagem numa linha, com o rosto neutro e cada alvo de forma
-a 100% (piscar, boca, sorriso, cenho), renderizado a partir do .glb exportado (não da cena de montagem).
+a 100%, renderizado a partir do .glb exportado (não da cena de montagem).
 
 Uso:  python -I folha_rostos.py <destino.jpg> [amostras] <nome> [nome ...]
 """
@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 import foto  # noqa: E402
 import rostos  # noqa: E402
 
-LARG, ALT = 380, 480
+LARG, ALT = 300, 380
 
 
 def altura_dos_olhos(malha):
@@ -71,8 +71,9 @@ def uma_linha(nome, amostras, pasta_tmp):
     ambiente.cena_vazia()
     bpy.ops.import_scene.gltf(filepath=os.path.join(ambiente.SAIDA, nome + ".glb"))
     malhas = [o for o in bpy.data.objects if o.type == "MESH" and o.find_armature()]
-    malha = malhas[0]
-    imitar_o_jogo(malha)
+    malha = next(o for o in malhas if o.data.shape_keys)      # o rosto; o corpo vem noutra malha
+    for o in malhas:
+        imitar_o_jogo(o)
     chaves = malha.data.shape_keys.key_blocks if malha.data.shape_keys else {}
     faltam = [n for n in rostos.NOMES if n not in chaves]
     if faltam:

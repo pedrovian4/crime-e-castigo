@@ -186,6 +186,11 @@ impl Config {
         Ok(c)
     }
 
+    /// Alguma vista de `--ver` pede gente do romance.
+    pub fn expoe_elenco(&self) -> bool {
+        self.ver.iter().any(|v| v.0 == "!elenco")
+    }
+
     /// Nestes modos a câmera anda sozinha e o jogador não controla nada.
     pub fn automatico(&self) -> bool {
         self.bench || self.fotos || self.lugares || !self.ver.is_empty()

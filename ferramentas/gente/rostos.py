@@ -1,15 +1,25 @@
-"""Rostos vivos: os quatro alvos de forma dos modelos de perto.
+"""Rostos vivos: os alvos de forma dos modelos de perto.
 
     piscar   as duas pálpebras fechadas
-    boca     boca aberta como numa vogal, queixo um pouco caído
+    boca     boca aberta como em A, queixo um pouco caído
     sorriso  cantos da boca puxados, bochechas sobem
     cenho    sobrancelhas franzidas
+    bico     lábios juntos e para a frente, como em O e U
+    larga    lábios esticados, como em E, I e S
+    fechada  lábios apertados, como em M, B e P
+    aflicao  testa erguida no meio e cantos da boca caídos
+    espanto  sobrancelhas no alto e olhos arregalados
+    nojo     nariz franzido e lábio de cima erguido
+    olho_*   o globo do olho virado para a esquerda e a direita (da própria pessoa), para cima e para baixo
 
-Cada alvo é uma soma de "unidades" de expressão do próprio MakeHuman (um arquivo .target por músculo,
+O giro do olho é alvo de forma, e não osso: não cria entidade no jogo nem pede shader próprio, e vale
+sozinho no passe de profundidade. Ver girar_olhos().
+
+Cada alvo do rosto é uma soma de "unidades" de expressão do próprio MakeHuman (um arquivo .target por músculo,
 que vem com o MPFB). O caminho dentro do montador:
 
   1. medir(base): logo depois de criar o humano, lê as unidades como deslocamento por vértice da malha
-     base e combina nas quatro expressões (com a pálpebra ajustada ao olho de cada personagem).
+     base e combina nas expressões (com a pálpebra ajustada ao olho de cada personagem).
   2. gravar(obj, desl): guarda os deslocamentos como atributos por vértice. Atributo sobrevive a corte
      de faces, decimação e junção de malhas; shape key não (o decimador recusa malha com shape key).
   3. da_ligacao(mhclo, D): as peças (sobrancelha, cílios, barba, dentes, língua, lenço amarrado no
@@ -23,7 +33,11 @@ import os
 
 import numpy as np
 
-NOMES = ("piscar", "boca", "sorriso", "cenho")
+EXPRESSOES = ("piscar", "boca", "sorriso", "cenho", "bico", "larga", "fechada", "aflicao", "espanto", "nojo")
+# giro do olho com peso 1, em graus; os mesmos números estão em src/povo/rosto.rs
+GIRO_LADO, GIRO_ALTO = 30.0, 22.0
+OLHOS = ("olho_esq", "olho_dir", "olho_cima", "olho_baixo")
+NOMES = EXPRESSOES + OLHOS
 PREFIXO = "expr_"
 
 # expressão -> unidades do MakeHuman (expression/units/caucasian/<nome>.target.gz) e peso de cada uma
@@ -32,6 +46,12 @@ RECEITA = {
     "boca": (("mouth-open", 0.55),),
     "sorriso": (("mouth-corner-puller", 0.9), ("mouth-elevation", 0.25)),
     "cenho": (("eyebrows-left-down", 1.0), ("eyebrows-right-down", 1.0), ("nose-compression", 0.35)),
+    "bico": (("mouth-pursing", 0.7), ("mouth-protusion", 0.4)),
+    "larga": (("mouth-retraction", 0.5), ("mouth-part-later", 0.4)),
+    "fechada": (("mouth-compression", 0.8),),
+    "aflicao": (("eyebrows-left-inner-up", 1.0), ("eyebrows-right-inner-up", 1.0), ("mouth-depression", 0.3)),
+    "espanto": (("eyebrows-left-up", 0.8), ("eyebrows-right-up", 0.8), ("eye-left-opened-up", 0.9), ("eye-right-opened-up", 0.9)),
+    "nojo": (("nose-left-elevation", 0.7), ("nose-right-elevation", 0.7), ("mouth-elevation", 0.4)),
 }
 MINIMO = 5e-5        # deslocamento menor que 0,05 mm é ruído: vira zero (o alvo fica esparso)
 
@@ -128,7 +148,7 @@ def medir(base, TargetService, pasta_unidades, registrar=print):
     geral = regua / max(regua0, 1e-6)
     notas = ["rosto %.2f× o padrão" % geral]
     desl = {}
-    for nome in NOMES:
+    for nome in EXPRESSOES:
         d = np.zeros((n, 3), np.float32)
         for un, peso in RECEITA[nome]:
             du = unidade(un)
@@ -140,6 +160,30 @@ def medir(base, TargetService, pasta_unidades, registrar=print):
         desl[nome] = d
     registrar("expressões: " + ", ".join(notas))
     return desl
+
+
+def girar_olhos(obj):
+    """Grava em `obj` (os dois globos) o deslocamento de cada giro de OLHOS. O centro de cada olho sai de
+    uma esfera ajustada aos seus vértices. Devolve [(centro, raio, maior desvio da esfera)], em metros."""
+    x = _coords(obj.data.vertices, len(obj.data.vertices)).astype(np.float64)
+    meio = (x[:, 0].min() + x[:, 0].max()) / 2
+    desl = {nome: np.zeros((len(x), 3), np.float32) for nome in OLHOS}
+    medidas = []
+    for lado in (x[:, 0] > meio, x[:, 0] <= meio):
+        q = x[lado]
+        w, *_ = np.linalg.lstsq(np.c_[2 * q, np.ones(len(q))], (q ** 2).sum(1), rcond=None)
+        centro = w[:3]
+        raio = float(np.sqrt(w[3] + centro @ centro))
+        v = q - centro
+        medidas.append((centro, raio, float(np.abs(np.linalg.norm(v, axis=1) - raio).max())))
+        # a pessoa olha para -Y, com +X à sua esquerda e Z para cima
+        for nome, eixo, graus in (("olho_esq", "z", GIRO_LADO), ("olho_dir", "z", -GIRO_LADO),
+                                  ("olho_cima", "x", -GIRO_ALTO), ("olho_baixo", "x", GIRO_ALTO)):
+            c, s = np.cos(np.radians(graus)), np.sin(np.radians(graus))
+            m = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]] if eixo == "z" else [[1, 0, 0], [0, c, -s], [0, s, c]])
+            desl[nome][lado] = v @ m.T - v
+    gravar(obj, desl)
+    return medidas
 
 
 def gravar(obj, desl):
@@ -260,6 +304,26 @@ def protegidos(obj, aneis=2):
         toca = mexe[arestas[:, 0]] | mexe[arestas[:, 1]]
         mexe[arestas[toca].ravel()] = True
     return np.nonzero(mexe)[0].tolist()
+
+
+def faces_vivas(malha, miudo=1500):
+    """Máscara por face: quem entra na malha com alvos. Só as faces que alguma expressão mexe; o que
+    sobra do mesmo material vai com elas se for pouco (menos de `miudo` triângulos), porque não paga um
+    desenho a mais."""
+    me = malha.data
+    mexe = np.zeros(len(me.vertices), bool)
+    for nome in NOMES:
+        mexe |= np.linalg.norm(ler(malha, nome), axis=1) > MINIMO
+    viva = np.array([any(mexe[i] for i in pol.vertices) for pol in me.polygons], bool)
+    material = np.array([pol.material_index for pol in me.polygons])
+    tris = np.array([len(pol.vertices) - 2 for pol in me.polygons])
+    for m in np.unique(material):
+        dele = material == m
+        if tris[dele & viva].sum() < 150:
+            viva &= ~dele                  # a ponta do xale que o queixo mal empurra não vale um desenho
+        elif tris[dele & ~viva].sum() < miudo:
+            viva |= dele
+    return viva
 
 
 def virar_alvos(malha, escala=1.0):

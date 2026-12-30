@@ -10,6 +10,8 @@ use crate::{
     mundo::cidade::{Cena, Materiais},
     config::Config,
     povo::corpos::{Corpos, mirada},
+    medicao::{Trecho, cronometrar},
+    povo::rosto::Cara,
     interface::entrada::Intencao,
     povo::falas::Falas,
     povo::gente::{COTOVELO, Elenco, Figurino, JOELHO, OMBRO, PESCOCO, QUADRIL, Tipo},
@@ -92,7 +94,11 @@ pub struct Pessoa {
 /// O que o corpo precisa saber para se mexer.
 pub struct Postura {
     pub tonto: bool,
-    pub falando: bool,
+    /// Parado, com as mãos livres para gesticular.
+    pub parado: bool,
+    /// Em conversa com o jogador.
+    pub comigo: bool,
+    pub cara: Cara,
     pub semente: f32,
 }
 
@@ -101,9 +107,18 @@ impl Pessoa {
         if self.base == Estado::Andando { Estado::Andando } else { Estado::Voltando }
     }
 
-    pub fn postura(&self, agora: f32) -> Postura {
+    pub fn postura(&self) -> Postura {
         let parado = matches!(self.estado, Estado::Roda | Estado::Posto | Estado::Atendendo | Estado::Advertindo);
-        Postura { tonto: self.estado == Estado::Cambaleando, falando: parado && agora < self.gesto, semente: self.semente }
+        let cara = match self.estado {
+            Estado::Fugindo => Cara { medo: 1.0, ..default() },
+            Estado::Cambaleando => Cara { medo: 0.6, raiva: 0.3, ..default() },
+            Estado::Advertindo => Cara { raiva: 0.8, ..default() },
+            // Quem vende sorri a quem compra.
+            Estado::Atendendo if self.base == Estado::Posto => Cara { alegria: 0.45, ..default() },
+            _ => Cara::default(),
+        };
+        let comigo = matches!(self.estado, Estado::Atendendo | Estado::Advertindo);
+        Postura { tonto: self.estado == Estado::Cambaleando, parado, comigo, cara, semente: self.semente }
     }
 
     pub(crate) fn reagir(&mut self, estado: Estado, ate: f32, foco: Vec2) {
@@ -317,6 +332,7 @@ fn mover(
     jogador: Single<&Transform, With<Jogador>>,
     mut gente: Query<(&mut Pessoa, &mut Transform), Without<Jogador>>,
 ) {
+    let _t = cronometrar(Trecho::Multidao);
     let dt = tempo.delta_secs();
     if dt == 0.0 {
         return;

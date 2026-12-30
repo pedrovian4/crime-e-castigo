@@ -1,6 +1,11 @@
 //! Modos automáticos: percorre a rota do ensaio para medir FPS ou fotografar, e visita
 //! os lugares do romance um a um. Sempre nas mesmas condições, para comparar versões.
 
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
+
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
@@ -12,6 +17,7 @@ use crate::{
     jogo::jogador::{Assento, Jogador, MoverJogador},
     mundo::mapa::Mapa,
     povo::corpos::Boleeiro,
+    povo::elenco::Personagem,
     povo::multidao::Pessoa,
 };
 
@@ -21,6 +27,29 @@ const AQUECIMENTO: f32 = 4.0;
 const FOTOS_EM: [f32; 5] = [0.02, 0.29, 0.6, 0.93, 1.0];
 /// Tempo parado em cada lugar; a foto sai um pouco antes de partir.
 const PARADA: f32 = 0.8;
+
+/// Partes do quadro que o `--bench` mede à parte, em tempo de CPU.
+#[derive(Clone, Copy)]
+pub enum Trecho {
+    Corpos,
+    Multidao,
+}
+
+static GASTO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Soma ao trecho o tempo até o valor devolvido sair de cena.
+#[must_use]
+pub fn cronometrar(trecho: Trecho) -> Cronometro {
+    Cronometro(trecho, Instant::now())
+}
+
+pub struct Cronometro(Trecho, Instant);
+
+impl Drop for Cronometro {
+    fn drop(&mut self) {
+        GASTO[self.0 as usize].fetch_add(self.1.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    }
+}
 
 #[derive(Resource, Default)]
 struct Medicao {
@@ -98,6 +127,7 @@ fn espiar(
     mut medicao: ResMut<Medicao>,
     jogador: Single<(&mut Jogador, &mut Transform)>,
     gente: Query<&Transform, (With<Pessoa>, Without<Jogador>)>,
+    elenco: Query<(&Personagem, &Transform), Without<Jogador>>,
     boleias: Query<&GlobalTransform, With<Boleeiro>>,
     assento: Res<Assento>,
     mut embarcar: MessageWriter<Embarcar>,
@@ -140,6 +170,8 @@ fn espiar(
     // "!coche" é o cocheiro na boleia, visto de lado e um pouco à frente.
     if let Some((recuo, lado, mira)) = match id.as_str() {
         "!gente" => Some((1.9, 0.5, 1.25)),
+        // O enésimo do elenco, rosto cheio.
+        "!elenco" => Some((0.62, 0.10, 1.55)),
         "!corpo" => Some((2.6, 1.0, 0.75)),
         "!lado" => Some((0.3, 3.0, 0.75)),
         "!coche" => Some((1.6, 3.4, 1.15)),
@@ -154,11 +186,13 @@ fn espiar(
         let saida = mapa.rota[0];
         let mut perto: Vec<(Vec3, Quat)> = if ["!coche", "!cavalo", "!carro", "!banco"].contains(&id.as_str()) {
             boleias.iter().map(|b| (b.translation(), b.rotation())).collect()
+        } else if id == "!elenco" {
+            elenco.iter().filter(|(p, _)| p.ficha == *distancia as usize).map(|(_, t)| (t.translation, t.rotation)).collect()
         } else {
             gente.iter().map(|p| (p.translation, p.rotation)).collect()
         };
         perto.sort_by(|a, b| a.0.xz().distance(saida).total_cmp(&b.0.xz().distance(saida)));
-        if let Some(&(onde, giro)) = perto.get(*distancia as usize) {
+        if let Some(&(onde, giro)) = perto.get(if id == "!elenco" { 0 } else { *distancia as usize }) {
             let frente = (giro * Vec3::NEG_Z).xz();
             // A boleia fica dois metros atrás do meio do cavalo.
             let alvo = onde.xz() + frente * match id.as_str() { "!cavalo" => 2.1, "!carro" => 0.9, _ => 0.0 };
@@ -224,6 +258,7 @@ fn percorrer(
     *transform = jogador.pose(aqui, 0.0);
 
     if t < 0.0 {
+        GASTO.iter().for_each(|g| g.store(0, Ordering::Relaxed));
         return;
     }
     if config.fotos {
@@ -248,6 +283,9 @@ fn percorrer(
                 if config.sombras { "ligadas" } else { "desligadas" },
                 resumo(&mut medicao.quadros_ms)
             );
+            let quadros = medicao.quadros_ms.len().max(1) as f64;
+            let [corpos, multidao] = [Trecho::Corpos, Trecho::Multidao].map(|t| GASTO[t as usize].load(Ordering::Relaxed) as f64 / 1e6 / quadros);
+            println!("CPU por quadro: corpos {corpos:.3} ms, multidão {multidao:.3} ms");
         }
         sair.write(AppExit::Success);
     }

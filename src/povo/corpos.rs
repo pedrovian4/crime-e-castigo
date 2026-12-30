@@ -22,11 +22,14 @@ use bevy::{
 use crate::{
     mundo::cidade::{Cena, Materiais},
     config::Config,
-    povo::esqueleto::{Animo, Esqueleto, MAX_ELOS, No, Papel},
+    povo::esqueleto::{Animo, Esqueleto, MAX_ELOS, No, Papel, maos_soltas},
     povo::gente::Tipo,
     jogo::jogador::Jogador,
+    medicao::{Trecho, cronometrar},
     povo::multidao::{DETALHE, Pessoa, VULTO_ATE},
-    jogo::vida::Fase,
+    povo::olhar::{Cena as Vista, rumo_de},
+    povo::rosto::{Alvos, Cara, Genio, Rosto, duracao},
+    jogo::vida::{Fala, Fase, Susto},
 };
 
 /// Até aqui vale a malha completa; daqui até `LONGE`, a simplificada. Medido na rua mais
@@ -70,8 +73,9 @@ pub struct Peca {
     pub pele: Option<(Handle<SkinnedMeshInverseBindposes>, Vec<usize>)>,
     pub no: usize,
     pub longe: bool,
-    /// Quantos alvos de rosto a malha traz (piscar, boca, sorriso, cenho), ou zero.
+    /// Quantos alvos de rosto a malha traz, ou zero, e em que ordem.
     pub alvos: usize,
+    pub tracos: Alvos,
 }
 
 impl Peca {
@@ -79,32 +83,6 @@ impl Peca {
     pub fn pesos(&self, raiz: Entity) -> Option<MeshMorphWeights> {
         (self.alvos > 0).then_some(MeshMorphWeights::Reference(raiz))
     }
-}
-
-/// A ordem dos alvos nos modelos de `ferramentas/gente`.
-const PISCAR: usize = 0;
-const BOCA: usize = 1;
-const SORRISO: usize = 2;
-const CENHO: usize = 3;
-
-/// Rosto vivo: pisca de tempos em tempos, mexe a boca enquanto fala, e cada um traz a sua
-/// cara de descanso, mais ou menos fechada.
-pub fn rosto_vivo(pesos: &mut [f32], agora: f32, dt: f32, semente: f32, falando: bool) {
-    if pesos.len() <= CENHO {
-        return;
-    }
-    // Uma piscada de um sexto de segundo a cada três a seis segundos, cada um no seu compasso.
-    let periodo = 2.8 + 3.4 * (semente * 0.731).fract().abs();
-    let desde = (agora / periodo + semente).rem_euclid(1.0) * periodo;
-    pesos[PISCAR] = (1.0 - (desde - 0.085).abs() / 0.085).max(0.0);
-    // A boca abre e fecha em sílabas desiguais; calada, fecha depressa.
-    let silaba = ((agora * 9.1 + semente).sin() * (agora * 5.3 + semente * 2.0).sin()).abs();
-    let boca = if falando { 0.16 + 0.62 * silaba } else { 0.0 };
-    pesos[BOCA] += (boca - pesos[BOCA]) * (20.0 * dt).min(1.0);
-    let feitio = (semente * 1.37).fract().abs();
-    let sorriso = if falando { 0.5 * (feitio - 0.55).max(0.0) } else { 0.0 };
-    pesos[SORRISO] += (sorriso - pesos[SORRISO]) * (4.0 * dt).min(1.0);
-    pesos[CENHO] = 0.08 + 0.42 * (1.0 - feitio) * (1.0 - pesos[SORRISO]);
 }
 
 impl Molde {
@@ -123,6 +101,9 @@ pub struct Molde {
     pub ordem: Vec<usize>,
     pub pecas: Vec<Peca>,
     pub esqueleto: Esqueleto,
+    pub alvos: Alvos,
+    /// A mão em descanso: rotação local dos ossos dos dedos.
+    soltas: Vec<(usize, Quat)>,
 }
 
 struct Pendente {
@@ -190,7 +171,9 @@ pub struct Corpo {
     ciclo: f32,
     ultimo: Vec2,
     rapidez: f32,
-    olhar: f32,
+    rosto: Rosto,
+    /// Alguém fala por perto, ou houve um barulho: onde e até quando interessa.
+    chamado: Option<(Vec3, f32)>,
 }
 
 #[derive(Component)]
@@ -227,7 +210,11 @@ pub fn vestir(commands: &mut Commands, molde: &Molde, dono: Entity, base: Transf
     let mut nos = vec![Entity::PLACEHOLDER; molde.nos.len()];
     for &i in &molde.ordem {
         let pai = molde.nos[i].pai.map_or(raiz, |p| nos[p]);
-        nos[i] = commands.spawn((ChildOf(pai), molde.nos[i].local, Visibility::Inherited, Junta)).id();
+        let mut local = molde.nos[i].local;
+        if let Some(&(_, giro)) = molde.soltas.iter().find(|(no, _)| *no == i) {
+            local.rotation = giro;
+        }
+        nos[i] = commands.spawn((ChildOf(pai), local, Visibility::Inherited, Junta)).id();
     }
     // A sombra sai sempre da malha simples, numa camada que só o sol enxerga: desenhar a
     // malha completa de novo em cada cascata de sombra custava mais que a própria gente.
@@ -296,7 +283,7 @@ impl Reserva {
 pub fn plugin(app: &mut App) {
     app.init_resource::<Corpos>().init_resource::<Reserva>()
         .add_systems(Startup, procurar)
-        .add_systems(Update, (montar, (encarnar, animar).chain().after(Fase::Gente)));
+        .add_systems(Update, (montar, (encarnar, ouvir, animar).chain().after(Fase::Gente)));
 }
 
 /// Descobre que arquivos existem e pede a leitura deles. A lista fica pronta antes de a
@@ -391,8 +378,8 @@ fn ler(
             };
             // Peça solta (um chapéu preso à cabeça): fica no nó dela, que precisa existir de perto.
             let preso = if pele.is_some() { 0 } else { indice(no.index)? };
-            let alvos = a.formas.get(&primitiva.mesh).and_then(|forma| forma.morph_target_names().map(<[String]>::len).filter(|&n| n > 0).or_else(|| forma.has_morph_targets().then_some(4)));
-            pecas.push(Peca { malha: primitiva.mesh.clone(), material, pele: pele.clone(), no: preso, longe, alvos: alvos.unwrap_or(0) });
+            let nomes = a.formas.get(&primitiva.mesh).and_then(|forma| forma.morph_target_names()).unwrap_or_default();
+            pecas.push(Peca { malha: primitiva.mesh.clone(), material, pele: pele.clone(), no: preso, longe, alvos: nomes.len(), tracos: Alvos::dos_nomes(nomes) });
         }
     }
     Ok((nos, pecas))
@@ -445,7 +432,9 @@ fn montar(
             }
             let mut ordem: Vec<usize> = (0..nos.len()).collect();
             ordem.sort_by_key(|&i| std::iter::successors(nos[i].pai, |&k| nos[k].pai).count());
-            Ok(Molde { sombra: sombra.clone(), nos, ordem, pecas, esqueleto })
+            let alvos = pecas.iter().find(|p| p.alvos > 0).map(|p| p.tracos).unwrap_or_default();
+            let soltas = maos_soltas(&nos, &ordem, esqueleto.maos);
+            Ok(Molde { soltas, alvos, sombra: sombra.clone(), nos, ordem, pecas, esqueleto })
         });
         match feito {
             Ok(molde) => {
@@ -509,7 +498,7 @@ fn encarnar(
                 let base = Transform::from_rotation(meia_volta * molde.esqueleto.acerto).with_scale(Vec3::splat(pessoa.porte));
                 let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
                 let ciclo = pessoa.figura as f32 * 0.137;
-                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, olhar: 0.0 });
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, rosto: Rosto::novo(pessoa.semente, Genio::da_rua(pessoa.semente)), chamado: None });
                 ensombrar(&mut commands, pessoa.vulto, VULTO_ATE);
                 novos += 1;
             }
@@ -533,9 +522,10 @@ fn encarnar(
                     continue;
                 }
                 let molde = &corpos.moldes[indice];
+                let semente = boleeiro.figura as f32 * 1.7;
                 let base = Transform::from_xyz(0.0, -molde.esqueleto.assento(), 0.0).with_rotation(meia_volta * molde.esqueleto.acerto);
                 let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
-                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, olhar: 0.0 });
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, rosto: Rosto::novo(semente, Genio::da_rua(semente)), chamado: None });
                 ensombrar(&mut commands, boleeiro.vulto, DETALHE);
                 novos += 1;
             }
@@ -578,13 +568,76 @@ pub fn escrever_pose<F: QueryFilter>(esqueleto: &Esqueleto, locais: &[Quat; MAX_
     }
 }
 
-/// Para onde vira a cabeça: acompanha o jogador que passa perto; fora isso, passeia o olhar pela rua.
-/// `ate_mim` vem no referencial de quem olha, que anda para -Z.
+/// Para onde o vulto de longe vira a cabeça: acompanha o jogador que passa perto; fora isso, passeia o olhar pela rua.
+/// `ate_mim` vem no referencial de quem olha, que anda para -Z. Quem tem corpo usa `olhar.rs`.
 pub fn mirada(ate_mim: Vec3, agora: f32, semente: f32) -> f32 {
     let para_mim = f32::atan2(-ate_mim.x, -ate_mim.z).clamp(-1.15, 1.15);
     let interesse = (1.0 - (ate_mim.length() - 3.0) / 4.0).clamp(0.0, 1.0) * if ate_mim.z < 0.6 { 1.0 } else { 0.0 };
     let passeio = (agora * 0.37 + semente).sin() * 0.28;
     passeio + (para_mim - passeio) * interesse
+}
+
+/// Do osso da cabeça até a altura dos olhos.
+pub const OLHOS: f32 = 0.09;
+
+/// O que cada um diz ganha a boca de quem disse, e quem está parado por perto se vira para ouvir.
+fn ouvir(tempo: Res<Time>, mut falas: MessageReader<Fala>, mut sustos: MessageReader<Susto>, mut corpos: Query<(&GlobalTransform, &mut Corpo, Option<&Pessoa>)>) {
+    let agora = tempo.elapsed_secs();
+    for fala in falas.read() {
+        let onde = fala.em.xz();
+        // A voz do cocheiro sai do meio do coche, não da boleia.
+        let alcance: f32 = if fala.quem == "Cocheiro" { 2.6 } else { 0.7 };
+        let dono = corpos
+            .iter_mut()
+            .map(|(t, corpo, _)| (t.translation().xz().distance_squared(onde), corpo))
+            .filter(|(d, _)| *d < alcance * alcance)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        // Voz solta de quem passa, sem legenda, ainda assim mexe a boca.
+        let texto = if fala.texto.is_empty() { "pois é, foi o que eu disse" } else { &fala.texto };
+        if let Some((_, mut corpo)) = dono {
+            corpo.rosto.dizer(texto, agora);
+        }
+        if fala.texto.is_empty() {
+            continue;
+        }
+        for (t, mut corpo, pessoa) in &mut corpos {
+            let d = t.translation().xz().distance_squared(onde);
+            if d > alcance * alcance && d < 3.5 * 3.5 && pessoa.is_some_and(|p| p.postura().parado) {
+                corpo.chamado = Some((fala.em, agora + duracao(texto)));
+            }
+        }
+    }
+    for susto in sustos.read() {
+        for (t, mut corpo, _) in &mut corpos {
+            if t.translation().distance_squared(susto.em) < susto.raio * susto.raio {
+                corpo.chamado = Some((susto.em + Vec3::Y, agora + 1.8));
+            }
+        }
+    }
+}
+
+impl Corpo {
+    /// Avança o olhar e, com a malha completa à vista, a expressão. Devolve guinada e arfagem da
+    /// cabeça. `olhos` é onde estão os olhos desta pessoa, `giro` para onde o corpo dela aponta e
+    /// `aqui` os olhos do jogador.
+    fn encarar(&mut self, alvos: &Alvos, olhos: Vec3, giro: Quat, aqui: Vec3, comigo: bool, cara: Cara, rostos: &mut Query<&mut MorphWeights>, agora: f32, dt: f32) -> Vec2 {
+        let avesso = giro.inverse();
+        self.chamado = self.chamado.filter(|&(_, ate)| agora < ate);
+        let ate_mim = aqui - olhos;
+        let vista = Vista {
+            jogador: rumo_de(avesso * ate_mim),
+            distancia: ate_mim.length(),
+            comigo,
+            falando: self.rosto.dizendo(agora),
+            chamado: self.chamado.map(|(onde, _)| rumo_de(avesso * (onde - olhos))),
+            andando: self.rapidez > 0.3,
+        };
+        self.rosto.olhar_para(&vista, agora, dt);
+        if ate_mim.length_squared() < (PERTO + 1.0).powi(2) && let Ok(mut pesos) = rostos.get_mut(self.raiz) {
+            self.rosto.expressar(pesos.weights_mut(), alvos, cara, agora, dt);
+        }
+        self.rosto.olhar.cabeca()
+    }
 }
 
 fn animar(
@@ -600,10 +653,11 @@ fn animar(
     if dt == 0.0 {
         return;
     }
+    let _t = cronometrar(Trecho::Corpos);
     let aqui = jogador.translation;
     let frente = jogador.forward();
     for (pessoa, transform, mut corpo) in &mut gente {
-        let esqueleto = &corpos.moldes[corpo.molde].esqueleto;
+        let Molde { esqueleto, alvos, .. } = &corpos.moldes[corpo.molde];
         // O passo acompanha o chão percorrido: é o que impede o pé de patinar.
         let lugar = transform.translation.xz();
         let andou = lugar.distance(corpo.ultimo);
@@ -617,14 +671,11 @@ fn animar(
         if ate_mim.dot(*frente) > 3.0 {
             continue;
         }
-        let postura = pessoa.postura(agora);
-        let alvo = mirada(transform.rotation.inverse() * ate_mim, agora, postura.semente);
-        corpo.olhar += (alvo - corpo.olhar) * (5.0 * dt).min(1.0);
-        let aceno = if postura.falando { (agora * 6.0 + postura.semente).sin() * 0.07 } else { 0.0 };
-        // O rosto só se mexe onde a malha completa está à vista.
-        if ate_mim.length_squared() < (PERTO + 1.0).powi(2) && let Ok(mut rosto) = rostos.get_mut(corpo.raiz) {
-            rosto_vivo(rosto.weights_mut(), agora, dt, postura.semente, postura.falando);
-        }
+        let postura = pessoa.postura();
+        let olhos = transform.translation + Vec3::Y * (esqueleto.altura + OLHOS) * pessoa.porte;
+        let cabeca = corpo.encarar(alvos, olhos, transform.rotation, aqui, postura.comigo, postura.cara, &mut rostos, agora, dt);
+        let falando = postura.parado && corpo.rosto.dizendo(agora);
+        let aceno = if falando { (agora * 6.0 + postura.semente).sin() * 0.05 } else { 0.0 };
 
         let animo = Animo {
             rapidez: corpo.rapidez,
@@ -632,9 +683,9 @@ fn animar(
             tempo: agora,
             semente: postura.semente,
             tonto: postura.tonto,
-            falando: postura.falando,
-            olhar: corpo.olhar,
-            aceno,
+            falando,
+            olhar: cabeca.x,
+            aceno: aceno - cabeca.y,
             sentado: false,
         };
         // Quem ensina o caminho estende o braço para lá: sobe em três décimos, desce no fim.
@@ -646,7 +697,7 @@ fn animar(
         posar(esqueleto, &animo, aponta, &corpo.juntas, &mut juntas);
     }
     for (boleeiro, transform, mut corpo) in &mut cocheiros {
-        let esqueleto = &corpos.moldes[corpo.molde].esqueleto;
+        let Molde { esqueleto, alvos, .. } = &corpos.moldes[corpo.molde];
         let lugar = transform.translation().xz();
         let andou = lugar.distance(corpo.ultimo);
         corpo.ultimo = lugar;
@@ -660,12 +711,9 @@ fn animar(
             continue;
         }
         let semente = boleeiro.figura as f32 * 1.7;
-        let alvo = mirada(transform.rotation().inverse() * ate_mim, agora, semente);
-        corpo.olhar += (alvo - corpo.olhar) * (5.0 * dt).min(1.0);
+        let olhos = transform.translation() + Vec3::Y * (esqueleto.altura - esqueleto.assento() + OLHOS);
+        let cabeca = corpo.encarar(alvos, olhos, transform.rotation(), aqui, false, Cara::default(), &mut rostos, agora, dt);
         let falando = agora < boleeiro.gesto;
-        if ate_mim.length_squared() < (PERTO + 1.0).powi(2) && let Ok(mut rosto) = rostos.get_mut(corpo.raiz) {
-            rosto_vivo(rosto.weights_mut(), agora, dt, semente, falando);
-        }
         let animo = Animo {
             rapidez: corpo.rapidez,
             ciclo: corpo.ciclo,
@@ -673,8 +721,8 @@ fn animar(
             semente,
             tonto: false,
             falando,
-            olhar: corpo.olhar,
-            aceno: if falando { (agora * 6.0 + semente).sin() * 0.07 } else { 0.0 },
+            olhar: cabeca.x,
+            aceno: if falando { (agora * 6.0 + semente).sin() * 0.05 } else { 0.0 } - cabeca.y,
             sentado: true,
         };
         posar(esqueleto, &animo, None, &corpo.juntas, &mut juntas);

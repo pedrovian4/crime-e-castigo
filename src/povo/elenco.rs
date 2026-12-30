@@ -12,8 +12,10 @@ use bevy::{
 
 use crate::{
     config::Config,
-    povo::corpos::{Corpos, DESPE, Junta, LONGE, posar, rosto_vivo, vestir},
+    povo::corpos::{Corpos, DESPE, Molde, Junta, LONGE, OLHOS, posar, vestir},
     povo::esqueleto::Animo,
+    povo::olhar::{Cena, Modos, rumo_de},
+    povo::rosto::{Cara, Genio, Rosto},
     jogo::eventos::Historia,
     jogo::jogador::Jogador,
     mundo::mapa::{Colisao, Mapa},
@@ -55,6 +57,32 @@ const FICHAS: [Ficha; 15] = [
     Ficha { id: "mikolka", nome: "Mikolka", reserva: "operario1", voz: Voz::Homem(3) },
 ];
 
+/// Como cada um olha e que cara traz, pelo que o livro conta deles.
+fn genio(id: &str) -> Genio {
+    let nada = Cara::default();
+    let g = |encara, baixa, palpebra, boca, descanso| Genio { modos: Modos { encara, baixa }, descanso, palpebra, boca };
+    match id {
+        // Fala de olhos no chão, com a testa sempre um pouco aflita.
+        "sonia" => g(0.45, 0.85, 0.08, 0.75, Cara { tristeza: 0.45, ..nada }),
+        // Encara, quase não desvia, e a boca se diverte.
+        "porfiri" => g(0.92, 0.05, 0.10, 1.0, Cara { alegria: 0.32, ..nada }),
+        "svidrigailov" => g(0.95, 0.0, 0.14, 0.7, Cara { alegria: 0.14, desprezo: 0.10, ..nada }),
+        "marmieladov" => g(0.6, 0.5, 0.34, 0.6, Cara { tristeza: 0.40, ..nada }),
+        "aliona" => g(0.85, 0.1, 0.22, 0.7, Cara { raiva: 0.45, desprezo: 0.12, ..nada }),
+        "lizavieta" => g(0.3, 0.8, 0.0, 0.8, Cara { medo: 0.18, ..nada }),
+        "katerina" => g(0.8, 0.1, 0.0, 1.1, Cara { raiva: 0.25, tristeza: 0.35, ..nada }),
+        "raskolnikov" => g(0.45, 0.6, 0.10, 0.85, Cara { raiva: 0.30, tristeza: 0.20, ..nada }),
+        "razumikhin" => g(0.8, 0.1, 0.0, 1.15, Cara { alegria: 0.30, ..nada }),
+        "dunia" => g(0.85, 0.1, 0.0, 0.9, Cara { raiva: 0.10, ..nada }),
+        "pulkheria" => g(0.7, 0.4, 0.0, 0.9, Cara { tristeza: 0.35, alegria: 0.10, ..nada }),
+        "lujin" => g(0.6, 0.1, 0.18, 0.8, Cara { desprezo: 0.30, ..nada }),
+        "nastacia" => g(0.75, 0.1, 0.0, 1.15, Cara { alegria: 0.25, ..nada }),
+        "porokh" => g(0.9, 0.0, 0.0, 1.15, Cara { raiva: 0.45, ..nada }),
+        "mikolka" => g(0.4, 0.7, 0.0, 0.9, Cara { medo: 0.12, tristeza: 0.20, ..nada }),
+        _ => Genio::COMUM,
+    }
+}
+
 /// O roteiro só pode chamar à cena quem tem ficha.
 pub fn conhecido(quem: &str) -> bool {
     FICHAS.iter().any(|f| f.id == quem)
@@ -76,13 +104,13 @@ struct Corpo {
 }
 
 #[derive(Component)]
-struct Personagem {
-    ficha: usize,
+pub struct Personagem {
+    pub ficha: usize,
     lugar: String,
     /// Para onde fica virado quando não há ninguém por perto, e para onde está agora.
     repouso: f32,
     rumo: f32,
-    olhar: f32,
+    rosto: Rosto,
     /// Quando entrou em cena.
     desde: f32,
     /// A última legenda dele que já ganhou voz.
@@ -91,6 +119,7 @@ struct Personagem {
 }
 
 pub fn plugin(app: &mut App) {
+    app.add_systems(Update, expor.run_if(|config: Res<Config>| config.expoe_elenco()).before(escalar).after(Fase::Historia));
     app.add_systems(Update, (escalar, encarnar, animar).chain().after(Fase::Historia));
 }
 
@@ -110,6 +139,21 @@ fn posto(vista: Vec2, alvo: Vec2, ficha: usize, ocupados: &[Vec2], mapa: &Mapa, 
         }
     }
     vista + Vec2::from_angle(ficha as f32 * 2.4).rotate(frente) * 1.5
+}
+
+/// Para as fotos de conferência (`--ver '!elenco:N'`): os pedidos ficam em cena, falando sem parar.
+fn expor(tempo: Res<Time>, config: Res<Config>, mut historia: ResMut<Historia>, mut elenco: Query<&mut Personagem>) {
+    let pedidos: Vec<(String, String)> =
+        config.ver.iter().filter(|v| v.0 == "!elenco").filter_map(|v| FICHAS.get(v.1 as usize)).map(|f| (f.id.to_owned(), "siennaia".to_owned())).collect();
+    if historia.elenco != pedidos {
+        historia.elenco = pedidos;
+    }
+    let agora = tempo.elapsed_secs();
+    for mut p in &mut elenco {
+        if !p.rosto.dizendo(agora) {
+            p.rosto.dizer("Pobreza não é defeito, meu senhor; mas a miséria, ah, a miséria é um vício!", agora);
+        }
+    }
 }
 
 /// Põe em cena quem a história chamou e tira quem ela dispensou.
@@ -148,7 +192,7 @@ fn escalar(
         let para_a_rua = (lugar.vista - ponto).try_normalize().unwrap_or(Vec2::NEG_Y);
         let repouso = f32::atan2(-para_a_rua.x, -para_a_rua.y);
         commands.spawn((
-            Personagem { ficha, lugar: em.clone(), repouso, rumo: repouso, olhar: 0.0, desde: tempo.elapsed_secs(), dito: String::new(), corpo: None },
+            Personagem { ficha, lugar: em.clone(), repouso, rumo: repouso, rosto: Rosto::novo(ficha as f32 * 1.7, genio(quem)), desde: tempo.elapsed_secs(), dito: String::new(), corpo: None },
             Transform::from_xyz(ponto.x, 0.0, ponto.y).with_rotation(Quat::from_rotation_y(repouso)),
             Visibility::default(),
         ));
@@ -175,7 +219,7 @@ fn encarnar(
     mut tintas: ResMut<Assets<StandardMaterial>>,
     mut vulto: Local<Vulto>,
 ) {
-    if config.automatico() {
+    if config.automatico() && !config.expoe_elenco() {
         return;
     }
     let agora = tempo.elapsed_secs();
@@ -259,27 +303,38 @@ fn animar(
         transform.rotation = Quat::from_rotation_y(p.rumo);
 
         // A legenda é dele quando começa pelo nome: "Porfíri: ..." ou "Aliona Ivánovna: ...".
-        let falando = historia.na_tela.strip_prefix(ficha.nome).is_some_and(|resto| resto.starts_with([':', ' ']));
-        if falando && p.dito != historia.na_tela {
+        let com_a_palavra = historia.na_tela.strip_prefix(ficha.nome).is_some_and(|resto| resto.starts_with([':', ' ']));
+        if com_a_palavra && p.dito != historia.na_tela {
             p.dito.clone_from(&historia.na_tela);
             falas.write(Fala::de_pe(ficha.nome, ficha.voz, transform.translation, ""));
+            let texto = historia.na_tela.split_once(':').map_or("", |(_, texto)| texto.trim());
+            p.rosto.dizer(texto, agora);
         }
         let Some((molde, corpo)) = p.corpo.as_ref().and_then(|c| c.molde.map(|m| (m, c))) else { continue };
         if distancia > VESTE {
             continue;
         }
         let semente = p.ficha as f32 * 1.7;
-        let local = transform.rotation.inverse() * ate_mim;
-        let para_mim = f32::atan2(-local.x, -local.z).clamp(-1.1, 1.1);
-        let interesse = (1.0 - (distancia - 5.0) / 6.0).clamp(0.0, 1.0);
-        let passeio = (agora * 0.31 + semente).sin() * 0.22;
-        let olhar = p.olhar + (passeio + (para_mim - passeio) * interesse - p.olhar) * (5.0 * dt).min(1.0);
-        let animo = Animo { tempo: agora, semente, falando, olhar, aceno: if falando { (agora * 6.0 + semente).sin() * 0.07 } else { 0.0 }, ..default() };
-        posar(&corpos.moldes[molde].esqueleto, &animo, None, &corpo.juntas, &mut juntas);
-        if let Ok(mut rosto) = rostos.get_mut(corpo.raiz) {
-            rosto_vivo(rosto.weights_mut(), agora, dt, semente, falando);
+        let Molde { esqueleto, alvos, .. } = &corpos.moldes[molde];
+        let (raiz, falando) = (corpo.raiz, p.rosto.dizendo(agora));
+        let olhos = Vec3::Y * (esqueleto.altura + OLHOS);
+        let cena = Cena {
+            jogador: rumo_de(transform.rotation.inverse() * (ate_mim - olhos)),
+            distancia,
+            comigo: com_a_palavra || distancia < 5.0,
+            falando,
+            ..default()
+        };
+        p.rosto.olhar_para(&cena, agora, dt);
+        let cabeca = p.rosto.olhar.cabeca();
+        let aceno = if falando { (agora * 6.0 + semente).sin() * 0.05 } else { 0.0 };
+        let animo = Animo { tempo: agora, semente, falando, olhar: cabeca.x, aceno: aceno - cabeca.y, ..default() };
+        if let Some(corpo) = &p.corpo {
+            posar(esqueleto, &animo, None, &corpo.juntas, &mut juntas);
         }
-        p.olhar = olhar;
+        if let Ok(mut pesos) = rostos.get_mut(raiz) {
+            p.rosto.expressar(pesos.weights_mut(), alvos, Cara::default(), agora, dt);
+        }
     }
 }
 

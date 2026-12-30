@@ -6,13 +6,13 @@
 
 use std::f32::consts::PI;
 
-use bevy::{camera::visibility::RenderLayers, light::NotShadowCaster, math::Affine3A, mesh::skinning::SkinnedMesh, prelude::*};
+use bevy::{camera::visibility::RenderLayers, light::NotShadowCaster, mesh::skinning::SkinnedMesh, prelude::*};
 
 use crate::{
     mundo::cidade::{Cena, Materiais},
     config::Config,
-    povo::corpos::{CAMADA_DE_SOMBRA, Corpos, Junta, Molde, escrever_pose},
-    povo::esqueleto::{Animo, MAX_ELOS},
+    povo::corpos::{CAMADA_DE_SOMBRA, Corpos, Junta, escrever_pose},
+    povo::esqueleto::{Animo, MAX_ELOS, Mao, repouso},
     jogo::jogador::{ALTURA_OLHOS, Jogador, MoverJogador},
     mundo::malha::{Construtor, Cor, Moldes, amaciar, cor, tom},
 };
@@ -256,16 +256,6 @@ fn moldar(mut commands: Commands, moldes: Res<Moldes>, mut malhas: ResMut<Assets
     maos.segura = config.mao.as_deref().and_then(Item::de);
 }
 
-/// Posição de repouso de cada nó no referencial do arquivo.
-fn repouso(molde: &Molde) -> Vec<Affine3A> {
-    let mut mundo = vec![Affine3A::IDENTITY; molde.nos.len()];
-    for &i in &molde.ordem {
-        let local = molde.nos[i].local.compute_affine();
-        mundo[i] = molde.nos[i].pai.map_or(local, |p| mundo[p] * local);
-    }
-    mundo
-}
-
 /// Dá corpo ao jogador assim que o modelo chega.
 fn encorpar(
     mut commands: Commands,
@@ -338,41 +328,19 @@ fn encorpar(
     }
 
     // As mãos: de que lado fica a palma e em que eixo cada dedo se fecha, medidos no repouso.
-    let mundo = repouso(molde);
+    let mundo = repouso(&molde.nos, &molde.ordem);
     let onde = |i: usize| Vec3::from(mundo[i].translation);
-    let descende = |de: usize, mut i: usize| {
-        while let Some(p) = molde.nos[i].pai {
-            if p == de {
-                return true;
-            }
-            i = p;
-        }
-        false
-    };
     let mut dedos: [Vec<Dedo>; 2] = default();
     let mut pega = Transform::IDENTITY;
     let mut bases = [Quat::IDENTITY; 2];
     for s in 0..2 {
         let mao = esqueleto.maos[s];
-        let falanges: Vec<usize> = (0..molde.nos.len()).filter(|&i| descende(mao, i)).collect();
-        let primeira = |parte: &str| falanges.iter().copied().find(|&i| molde.nos[i].nome.to_lowercase().contains(parte) && molde.nos[i].pai == Some(mao));
-        let (Some(medio), Some(indicador), Some(minimo)) = (primeira("middle"), primeira("index"), primeira("pinky")) else {
+        let Some(Mao { ao_longo, atraves, palma, falanges }) = Mao::nova(&molde.nos, &mundo, mao, s) else {
             warn!("eu: mão sem dedos reconhecíveis; fica aberta");
             continue;
         };
-        let lado = if s == 0 { 1.0 } else { -1.0 };
-        let ao_longo = (onde(medio) - onde(mao)).normalize_or(Vec3::NEG_Y);
-        let atraves = (onde(indicador) - onde(minimo)).normalize_or(Vec3::Z);
-        let palma = ao_longo.cross(atraves).normalize_or(Vec3::X) * lado;
-        let fechar = ao_longo.cross(palma);
         bases[s] = esqueleto.acerto * eixos_da_mao(s, ao_longo, palma);
-        for &i in &falanges {
-            let (_, rot, _) = mundo[i].to_scale_rotation_translation();
-            let polegar = molde.nos[i].nome.to_lowercase().contains("thumb");
-            // O polegar fecha de través, por cima dos outros dedos.
-            let eixo = if polegar { rot.inverse() * (ao_longo * lado) } else { rot.inverse() * fechar };
-            dedos[s].push(Dedo { junta: armacoes[0][i], repouso: molde.nos[i].local.rotation, eixo, polegar });
-        }
+        dedos[s] = falanges.iter().map(|f| Dedo { junta: armacoes[0][f.no], repouso: molde.nos[f.no].local.rotation, eixo: f.eixo, polegar: f.polegar }).collect();
         if s == 1 {
             let (escala, rot, _) = mundo[mao].to_scale_rotation_translation();
             let eixos = Mat3::from_cols(palma, atraves, palma.cross(atraves));

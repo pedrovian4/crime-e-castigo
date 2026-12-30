@@ -204,6 +204,78 @@ fn membro(lado: f32, abre: f32, frente: f32) -> Vec3 {
     Vec3::new(lado * abre.sin(), -abre.cos() * frente.cos(), abre.cos() * frente.sin()).normalize()
 }
 
+/// Onde cada nó está no repouso, no referencial do modelo.
+pub fn repouso(nos: &[No], ordem: &[usize]) -> Vec<Affine3A> {
+    let mut mundo = vec![Affine3A::IDENTITY; nos.len()];
+    for &i in ordem {
+        let local = nos[i].local.compute_affine();
+        mundo[i] = nos[i].pai.map_or(local, |p| mundo[p] * local);
+    }
+    mundo
+}
+
+/// Um osso de dedo e o eixo, no referencial dele, em que se fecha.
+pub struct Falange {
+    pub no: usize,
+    pub eixo: Vec3,
+    pub polegar: bool,
+}
+
+/// Para onde a mão aponta no repouso, de que lado fica a palma e como os dedos se fecham.
+pub struct Mao {
+    pub ao_longo: Vec3,
+    pub atraves: Vec3,
+    pub palma: Vec3,
+    pub falanges: Vec<Falange>,
+}
+
+impl Mao {
+    /// `s` é o lado: 0 esquerda, 1 direita. `None` se os dedos não têm nome reconhecível.
+    pub fn nova(nos: &[No], mundo: &[Affine3A], mao: usize, s: usize) -> Option<Self> {
+        let onde = |i: usize| Vec3::from(mundo[i].translation);
+        let chama = |i: usize, parte: &str| nos[i].nome.to_lowercase().contains(parte);
+        let da_mao = |i: usize| std::iter::successors(nos[i].pai, |&p| nos[p].pai).any(|p| p == mao);
+        let primeira = |parte: &str| (0..nos.len()).find(|&i| nos[i].pai == Some(mao) && chama(i, parte));
+        let (medio, indicador, minimo) = (primeira("middle")?, primeira("index")?, primeira("pinky")?);
+        let lado = if s == 0 { 1.0 } else { -1.0 };
+        let ao_longo = (onde(medio) - onde(mao)).normalize_or(Vec3::NEG_Y);
+        let atraves = (onde(indicador) - onde(minimo)).normalize_or(Vec3::Z);
+        let palma = ao_longo.cross(atraves).normalize_or(Vec3::X) * lado;
+        let falanges = (0..nos.len())
+            .filter(|&i| da_mao(i))
+            .map(|no| {
+                let (_, rot, _) = mundo[no].to_scale_rotation_translation();
+                let polegar = chama(no, "thumb");
+                // O polegar fecha de través, por cima dos outros dedos.
+                let eixo = rot.inverse() * if polegar { ao_longo * lado } else { ao_longo.cross(palma) };
+                Falange { no, eixo, polegar }
+            })
+            .collect();
+        Some(Self { ao_longo, atraves, palma, falanges })
+    }
+}
+
+/// A mão em descanso não é espalmada: os dedos caem curvados, o mínimo mais que o indicador.
+/// Devolve a rotação local de cada osso de dedo; não custa nada por quadro.
+pub fn maos_soltas(nos: &[No], ordem: &[usize], maos: [usize; 2]) -> Vec<(usize, Quat)> {
+    let mundo = repouso(nos, ordem);
+    let mut soltas = Vec::new();
+    for (s, &mao) in maos.iter().enumerate() {
+        for f in Mao::nova(nos, &mundo, mao, s).into_iter().flat_map(|m| m.falanges) {
+            let nome = nos[f.no].nome.to_lowercase();
+            let angulo = match () {
+                _ if f.polegar => 0.10,
+                _ if nome.contains("index") => 0.24,
+                _ if nome.contains("middle") => 0.32,
+                _ if nome.contains("ring") => 0.38,
+                _ => 0.43,
+            };
+            soltas.push((f.no, nos[f.no].local.rotation * Quat::from_axis_angle(f.eixo, angulo)));
+        }
+    }
+    soltas
+}
+
 impl Esqueleto {
     pub fn novo(nos: &[No]) -> Result<Self, String> {
         let n = nos.len();

@@ -408,8 +408,8 @@ def grade(n):
     return 4, int(math.ceil(n / 4))
 
 
-def montar_atlas(imagens, lado, margem=3, layout=None):
-    """Junta imagens numa textura lado×lado.
+def montar_atlas(imagens, lado, margem=3, layout=None, alto=None):
+    """Junta imagens numa textura lado×lado (ou lado×alto).
 
     `layout` opcional: lista de retângulos (x0, y0, x1, y1) em fração 0..1 com origem no canto
     superior esquerdo, um por imagem; sem ele usa grade uniforme.
@@ -424,13 +424,14 @@ def montar_atlas(imagens, lado, margem=3, layout=None):
         for i in range(n):
             c, l = i % cols, i // cols
             layout.append((c / cols, l / lins, (c + 1) / cols, (l + 1) / lins))
-    atlas = np.zeros((lado, lado, 4), np.float32)
+    alto = alto or lado
+    atlas = np.zeros((alto, lado, 4), np.float32)
     atlas[..., 3] = 1.0
     uvs = []
     for im, (fx0, fy0, fx1, fy1) in zip(imagens, layout):
-        x0, y0, x1, y1 = int(round(fx0 * lado)), int(round(fy0 * lado)), int(round(fx1 * lado)), int(round(fy1 * lado))
+        x0, y0, x1, y1 = int(round(fx0 * lado)), int(round(fy0 * alto)), int(round(fx1 * lado)), int(round(fy1 * alto))
         w, h = x1 - x0, y1 - y0
-        mi = margem if (w < lado or h < lado) else 0
+        mi = margem if (w < lado or h < alto) else 0
         wi, hi = max(w - 2 * mi, 1), max(h - 2 * mi, 1)
         r = redimensionar(im, wi, hi)
         if mi:
@@ -438,7 +439,7 @@ def montar_atlas(imagens, lado, margem=3, layout=None):
         atlas[y0:y0 + h, x0:x0 + w] = r[:h, :w]
         u0 = (x0 + mi) / lado
         u1 = (x0 + mi + wi) / lado
-        v1 = 1.0 - (y0 + mi) / lado
-        v0 = 1.0 - (y0 + mi + hi) / lado
+        v1 = 1.0 - (y0 + mi) / alto
+        v0 = 1.0 - (y0 + mi + hi) / alto
         uvs.append((u0, v0, u1, v1))
     return atlas, uvs
