@@ -406,6 +406,7 @@ pub struct Recados<'w, 's> {
     impactos: MessageWriter<'w, Impacto>,
     vibrar: MessageWriter<'w, GamepadRumbleRequest>,
     controles: Query<'w, 's, Entity, With<Gamepad>>,
+    lembrancas: MessageWriter<'w, crate::povo::memoria::Lembranca>,
 }
 
 /// O que há na bolsa dela hoje.
@@ -595,7 +596,7 @@ pub fn decidir(
     }
     let pes = t.translation;
     let senhora = if p.tipo.mulher() { "senhora" } else { "senhor" };
-    let mut grito = Grito { pes, aqui, agora, falas: &falas, sorte, recados: &mut recados };
+    let mut grito = Grito { quem: presa.alvo, pes, aqui, agora, falas: &falas, sorte, recados: &mut recados };
     if intencao.interagir {
         intencao.interagir = false;
         // Devolver. Fingir honestidade funciona uma vez com cada pessoa.
@@ -650,6 +651,7 @@ pub fn decidir(
 
 /// Ela grita, e a rua fica sabendo.
 struct Grito<'a, 'w, 's> {
+    quem: Entity,
     pes: Vec3,
     aqui: Vec2,
     agora: f32,
@@ -665,6 +667,8 @@ impl Grito<'_, '_, '_> {
         p.gesto = self.agora + 3.0;
         p.reagir(Estado::Atendendo, self.agora + 4.0, self.aqui);
         self.recados.flagrantes.write(Flagrante { em: self.aqui, gravidade });
+        // Ela não esquece a cara de quem lhe meteu a mão no bolso, e conta.
+        self.recados.lembrancas.write(crate::povo::memoria::Lembranca { quem: self.quem, feito: crate::povo::memoria::Feito::Furtou });
         match p.tipo {
             Tipo::Operario => {
                 self.recados.empurroes.write(Empurrao((self.aqui - self.pes.xz()).normalize_or_zero() * 6.5));

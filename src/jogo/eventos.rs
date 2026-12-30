@@ -90,6 +90,9 @@ pub enum Acao {
     Tempo(String),
     /// Fala de alguém, na legenda, com o nome na frente.
     Dizer(String, String),
+    /// Quem fala cita o que a rua contou do jogador e chegou à polícia (`memoria.rs`), se a
+    /// história ainda aponta para ele com pelo menos esta nitidez. Sem isso, diz outra coisa.
+    DizerBoato { quem: String, minimo: f32, senao: String },
     /// Abre um menu quando as legendas acabarem. Cada opção é o texto e o fato que registra.
     Escolha { titulo: String, opcoes: Vec<(String, String)> },
     /// Põe uma peça na mão do jogador (`eu::Item`); o que ele segurava vai para o bolso.
@@ -160,6 +163,8 @@ pub struct Historia {
     lugares: HashMap<String, Vec2>,
     pub objetivo: String,
     pub destino: Option<Vec2>,
+    /// O boato mais nítido que chegou à polícia: quanto aponta para ele, e como Porfíri o diz.
+    pub boato: Option<(f32, String)>,
     pub pensamentos: VecDeque<String>,
     /// Onde foi dita cada fala do elenco que ainda está na fila: quem saiu de perto não a
     /// perde para o vento, ela espera um pouco por ele.
@@ -373,8 +378,15 @@ impl Historia {
                 Acao::Sair(quem) => self.elenco.retain(|(q, _)| *q != quem),
                 _ if !ao_vivo => {}
                 Acao::Pensar(texto) => self.pensamentos.push_back(texto),
-                Acao::Dizer(quem, texto) => {
-                    let linha = format!("{quem}: {texto}");
+                Acao::Dizer(..) | Acao::DizerBoato { .. } => {
+                    let linha = match acao {
+                        Acao::Dizer(quem, texto) => format!("{quem}: {texto}"),
+                        Acao::DizerBoato { quem, minimo, senao } => {
+                            let texto = self.boato.as_ref().filter(|(nitidez, _)| *nitidez >= minimo).map_or(senao, |(_, texto)| texto.clone());
+                            format!("{quem}: {texto}")
+                        }
+                        _ => unreachable!(),
+                    };
                     if let Some(palco) = self.cena {
                         self.ditas_em.insert(linha.clone(), palco);
                     }

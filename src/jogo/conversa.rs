@@ -15,7 +15,9 @@ use crate::{
     povo::gente::Tipo,
     jogo::jogador::Jogador,
     mundo::mapa::{Mapa, Sorte},
+    povo::memoria::{Atitude, Boatos, Contos, Feito, Lembranca},
     povo::multidao::{Estado, MERCADORIAS, Pessoa},
+    atmosfera::luz::Relogio,
     jogo::vida::{ALTURA_DA_BOCA, Dicas, dinheiro, Empurrao, Fala, Fase, Fim, Flagrante, Som, Vida, Voz},
 };
 
@@ -31,8 +33,9 @@ pub enum Opcao {
     Aqui,
     Prosa,
     Rumor,
-    /// Índice em `MERCADORIAS`.
-    Comprar(usize),
+    /// Índice em `MERCADORIAS`, e o preço que esta pessoa faz a ele.
+    Comprar(usize, i32),
+    Desculpas,
     Esmola,
     Oferecer(Item),
     Pedir,
@@ -47,7 +50,8 @@ impl Opcao {
             Self::Aqui => "Perguntar que lugar é este".into(),
             Self::Prosa => "Puxar conversa".into(),
             Self::Rumor => "Perguntar o que se conta por aí".into(),
-            Self::Comprar(k) => format!("{} ({})", MERCADORIAS[*k].0, dinheiro(MERCADORIAS[*k].1)),
+            Self::Comprar(k, preco) => format!("{} ({})", MERCADORIAS[*k].0, dinheiro(*preco)),
+            Self::Desculpas => "Pedir desculpas".into(),
             Self::Esmola => "Dar um copeque".into(),
             Self::Oferecer(item) => format!("Oferecer {}", item.nome()),
             Self::Pedir => "Pedir um copeque".into(),
@@ -112,6 +116,7 @@ struct Recados<'w> {
     empurroes: MessageWriter<'w, Empurrao>,
     notas: MessageWriter<'w, crate::diario::Nota>,
     impactos: MessageWriter<'w, crate::jogo::impacto::Impacto>,
+    lembrancas: MessageWriter<'w, Lembranca>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -130,10 +135,22 @@ fn capturar(mut conversa: ResMut<Conversa>, mut intencao: ResMut<Intencao>) {
 
 /// As respostas possíveis a esta pessoa, agora.
 fn respostas(p: &Pessoa, vida: &Vida, maos: &Maos, destino: Option<(String, Vec2)>) -> Vec<Opcao> {
+    // Tem do que se desculpar com quem guarda dele um empurrão, um insulto, um furto.
+    let deve = p.memoria.fatos.iter().any(|f| matches!(f.oque, Feito::Empurrou | Feito::Provocou | Feito::Furtou | Feito::Encarou | Feito::Ameacou | Feito::Bateu));
+    let desculpas = deve.then_some(Opcao::Desculpas);
+    // Quem tem medo ou raiva dele não conversa: ou ouve as desculpas, ou nada.
+    match p.atitude {
+        Atitude::ComMedo => return desculpas.into_iter().chain([Opcao::Adeus]).collect(),
+        Atitude::Hostil => return desculpas.into_iter().chain([Opcao::Provocar, Opcao::Adeus]).collect(),
+        _ => {}
+    }
     let mut opcoes = vec![destino.map_or(Opcao::Aqui, |(nome, onde)| Opcao::Caminho(nome, onde)), Opcao::Prosa, Opcao::Rumor];
     if p.base == Estado::Posto {
-        opcoes.push(Opcao::Comprar(p.de as usize % MERCADORIAS.len()));
+        let k = p.de as usize % MERCADORIAS.len();
+        // Quem desconfia cobra um copeque a mais.
+        opcoes.push(Opcao::Comprar(k, MERCADORIAS[k].1 + i32::from(p.atitude == Atitude::Desconfiada)));
     }
+    opcoes.extend(desculpas);
     match maos.segura {
         Some(item) => opcoes.push(Opcao::Oferecer(item)),
         None if p.tipo == Tipo::Velho => opcoes.push(Opcao::Esmola),
@@ -163,6 +180,7 @@ fn conduzir(
     carta: Res<Carta>,
     fim: Res<Fim>,
     historia: Res<Historia>,
+    (boatos, contos, relogio): (Res<Boatos>, Res<Contos>, Res<Relogio>),
     mut vida: ResMut<Vida>,
     mut maos: ResMut<Maos>,
     mut conversa: ResMut<Conversa>,
@@ -171,7 +189,7 @@ fn conduzir(
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, empurroes, .. } = &mut recados;
+    let Recados { sons, falar, flagrantes, empurroes, lembrancas, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(1865));
     let conversa = &mut *conversa;
@@ -252,6 +270,13 @@ fn conduzir(
             };
             trocar(conversa, &mut p, "Desculpe. Que lugar é este?", &resposta);
         }
+        // Quem está de pé atrás com ele responde curto.
+        Opcao::Prosa if p.atitude >= Atitude::Reservada => {
+            let assuntos = &falas.prosa[&p.tipo];
+            let pergunta = &assuntos[(p.figura as usize + conversa.assunto) % assuntos.len()].0;
+            trocar(conversa, &mut p, pergunta, Falas::uma(&falas.frio, sorte));
+            conversa.assunto += 1;
+        }
         Opcao::Prosa => {
             let assuntos = &falas.prosa[&p.tipo];
             let (pergunta, resposta) = &assuntos[(p.figura as usize + conversa.assunto) % assuntos.len()];
@@ -263,25 +288,57 @@ fn conduzir(
             conversa.assunto += 1;
         }
         Opcao::Rumor => {
-            let resposta = if p.tipo == Tipo::Guarda && vida.calor > 30.0 { Falas::uma(&falas.desconfia, sorte) } else { Falas::uma(&falas.rumores, sorte) };
+            // O que ela conta é o que ouviu de verdade: às vezes, o que ele mesmo fez.
+            let resposta = if p.tipo == Tipo::Guarda && vida.calor > 30.0 {
+                Falas::uma(&falas.desconfia, sorte)
+            } else if p.atitude == Atitude::Amiga && vida.calor > 30.0 {
+                Falas::uma(&falas.aviso_guarda, sorte)
+            } else if let Some((_, boato)) = boatos.para_contar(p.memoria.ouviu) {
+                contos.de(boato, relogio.dia)
+            } else {
+                Falas::uma(&falas.rumores, sorte)
+            };
             trocar(conversa, &mut p, "O que se conta por aí?", resposta);
         }
-        Opcao::Comprar(k) => {
-            let preco = MERCADORIAS[k].1;
-            let texto = if vida.pagar(preco) {
-                match preco {
+        Opcao::Comprar(k, preco) => {
+            let tabela = MERCADORIAS[k].1;
+            // Quem gosta dele fia uma vez; os outros querem ver o dinheiro.
+            let fiado = vida.copeques < preco && p.atitude == Atitude::Amiga && !p.limpo;
+            let texto = if fiado || vida.pagar(preco) {
+                match tabela {
                     2 => vida.casaco.dar(Item::Pao),
                     1 => vida.fome = (vida.fome - 12.0).max(0.0),
                     _ => vida.casaco.dar(Item::Laco),
                 }
-                sons.write(Som::aqui(if preco == 1 { "gole" } else { "moedas" }, 0.7));
+                sons.write(Som::aqui(if tabela == 1 { "gole" } else { "moedas" }, 0.7));
                 maos.gesticular(Gesto::Oferecer, agora);
-                Falas::uma(&falas.venda, sorte)
+                if fiado {
+                    p.limpo = true;
+                    Falas::uma(&falas.fia, sorte)
+                } else {
+                    lembrancas.write(Lembranca { quem: com, feito: Feito::Comprou });
+                    Falas::uma(if preco > tabela { &falas.caro } else { &falas.venda }, sorte)
+                }
             } else {
                 Falas::uma(&falas.fiado, sorte)
             };
             falar.write(dela(texto));
             p.gesto = agora + 2.6;
+        }
+        Opcao::Desculpas => {
+            maos.gesticular(Gesto::Oferecer, agora);
+            // Uma vez por dia, e só o que tem perdão: quem apanhou ou viu o machado não quer ouvir.
+            let ja_pediu = p.memoria.fatos.iter().any(|f| f.oque == Feito::Desculpou && f.dia as u32 == relogio.dia);
+            let grave = p.memoria.fatos.iter().any(|f| f.oque.violento());
+            let aceita = !ja_pediu && !grave;
+            let resposta = Falas::uma(if aceita { &falas.desculpa_aceita } else { &falas.desculpa_recusa }, sorte);
+            trocar(conversa, &mut p, Falas::uma(&falas.desculpa, sorte), resposta);
+            if aceita {
+                lembrancas.write(Lembranca { quem: com, feito: Feito::Desculpou });
+                // Pedir perdão a um estranho custa ao orgulho e alivia a alma.
+                vida.pesar(0.6);
+            }
+            conversa.fechar();
         }
         Opcao::Esmola => {
             let texto = if vida.copeques < 1 {
@@ -290,6 +347,7 @@ fn conduzir(
                 vida.copeques -= 1;
                 maos.gesticular(Gesto::Oferecer, agora);
                 sons.write(Som::aqui("moedas", 0.5));
+                lembrancas.write(Lembranca { quem: com, feito: Feito::Esmola });
                 if vida.esmolas < 6 {
                     vida.esmolas += 1;
                     vida.pesar(1.5);
@@ -307,10 +365,12 @@ fn conduzir(
                 p.reagir(Estado::Fugindo, agora + 4.0, aqui);
                 sons.write(Som::em(if p.tipo.mulher() { "ai_m" } else { "ai_h" }, cabeca, 1.0));
                 flagrantes.write(Flagrante { em: aqui, gravidade: 8.0 });
+                lembrancas.write(Lembranca { quem: com, feito: Feito::Ameacou });
                 conversa.fechar();
                 Falas::uma(&falas.socorro, sorte)
             } else if pobre && serve {
                 maos.segura = None;
+                lembrancas.write(Lembranca { quem: com, feito: Feito::Esmola });
                 vida.pesar(if matches!(p.tipo, Tipo::Velho | Tipo::Menino) { 2.0 } else { 0.8 });
                 Falas::uma(&falas.aceita, sorte)
             } else {
@@ -347,6 +407,7 @@ fn conduzir(
             let insulto = Falas::uma(&falas.insultos, sorte);
             let revide = Falas::uma(&falas.provocado[&p.tipo], sorte);
             let espera = trocar(conversa, &mut p, insulto, revide);
+            lembrancas.write(Lembranca { quem: com, feito: Feito::Provocou });
             match p.tipo {
                 Tipo::Operario => {
                     empurroes.write(Empurrao((aqui - pos).normalize_or_zero() * 6.0));
@@ -394,7 +455,7 @@ fn abordar(
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, impactos, notas, .. } = &mut recados;
+    let Recados { sons, falar, flagrantes, impactos, notas, lembrancas, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(vida.vida_numero as u64 * 131 + 3));
     let aqui = jogador.translation.xz();
@@ -407,6 +468,7 @@ fn abordar(
             if t.translation.xz().distance(aqui) < 2.0 && p.estado != Estado::Cambaleando {
                 p.calado = agora + 2.0;
                 p.derrubar(frente * 3.8, agora, 0.9, aqui);
+                lembrancas.write(Lembranca { quem: alvo, feito: Feito::Empurrou });
                 // Quem empurra também sente: mais num homem feito, menos numa criança.
                 let peso = match p.tipo {
                     Tipo::Menino => 0.45,
@@ -480,6 +542,33 @@ mod testes {
     fn a_resposta_espera_a_pergunta_acabar() {
         assert!(pausa("Oi.") < pausa("Com licença. Procuro um endereço: a casa da velha. Para que lado fica?"));
         assert!(pausa(&"a".repeat(400)) <= 3.2);
+    }
+
+    #[test]
+    fn o_que_se_pode_dizer_depende_do_que_a_pessoa_sabe() {
+        let (vida, maos) = (Vida::default(), Maos::default());
+        let mut feirante = Pessoa::de_teste(1);
+        (feirante.estado, feirante.base) = (Estado::Posto, Estado::Posto);
+        let k = feirante.de as usize % MERCADORIAS.len();
+        let tabela = MERCADORIAS[k].1;
+        // Com quem não sabe nada dele: a conversa de sempre, pelo preço de sempre, sem desculpas a pedir.
+        let neutras = respostas(&feirante, &vida, &maos, None);
+        assert!(neutras.contains(&Opcao::Comprar(k, tabela)) && neutras.contains(&Opcao::Prosa) && !neutras.contains(&Opcao::Desculpas));
+        // Empurrado: aparece o pedido de desculpas.
+        feirante.memoria.lembrar(Feito::Empurrou, 1);
+        assert!(respostas(&feirante, &vida, &maos, None).contains(&Opcao::Desculpas));
+        // Quem desconfia cobra um copeque a mais.
+        feirante.atitude = Atitude::Desconfiada;
+        assert!(respostas(&feirante, &vida, &maos, None).contains(&Opcao::Comprar(k, tabela + 1)));
+        // Quem tem raiva não vende nem conversa; quem tem medo, nem briga.
+        feirante.atitude = Atitude::Hostil;
+        assert_eq!(respostas(&feirante, &vida, &maos, None), [Opcao::Desculpas, Opcao::Provocar, Opcao::Adeus]);
+        feirante.atitude = Atitude::ComMedo;
+        assert_eq!(respostas(&feirante, &vida, &maos, None), [Opcao::Desculpas, Opcao::Adeus]);
+        // E quem só ouviu contar, sem ter vivido nada com ele, não tem do que ser desculpado.
+        let mut outro = Pessoa::de_teste(2);
+        outro.atitude = Atitude::ComMedo;
+        assert_eq!(respostas(&outro, &vida, &maos, None), [Opcao::Adeus]);
     }
 
     #[test]

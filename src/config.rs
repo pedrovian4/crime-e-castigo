@@ -39,7 +39,9 @@ Uso: crime-e-castigo [opções]
                   antes dado por acontecido (ex.: machado, crime, porfiri_1, contar, acusacao)
   --consciencia N começa com a consciência em N (0 a 100), para ensaiar a paranoia
   --truques LISTA põe em cena truques da paranoia, instante:nome separados por vírgula, com os
-                  nomes olhar, costas, silencio, cochicho, passos e praca (ex.: 20:olhar,35:praca)";
+                  nomes olhar, costas, silencio, cochicho, passos e praca (ex.: 20:olhar,35:praca)
+  --boato FEITO   quem está por perto viu o jogador fazer isto, para ensaiar a memória da rua:
+                  empurrou, furtou, bateu, esmola, provocou ou ameacou";
 
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct Config {
@@ -94,6 +96,8 @@ pub struct Config {
     pub consciencia: Option<f32>,
     /// Truques da paranoia postos em cena à força: o instante e o nome.
     pub truques: Vec<(f32, String)>,
+    /// O que a gente em volta viu o jogador fazer, para ensaiar a memória da rua.
+    pub boato: Option<String>,
 }
 
 impl Default for Config {
@@ -129,6 +133,7 @@ impl Default for Config {
             nova: false,
             capitulo: None,
             consciencia: None,
+            boato: None,
             truques: Vec::new(),
         }
     }
@@ -233,6 +238,7 @@ impl Config {
                         c.truques.push(par.ok_or(format!("--truques: não entendi {item}"))?);
                     }
                 }
+                "--boato" => c.boato = Some(args.next().filter(|nome| crate::povo::memoria::Feito::de_nome(nome).is_some()).ok_or("--boato precisa de empurrou, furtou, bateu, esmola, provocou ou ameacou")?),
                 "--ajuda" | "--help" => return Err(AJUDA.into()),
                 outro => return Err(format!("opção desconhecida: {outro}\n\n{AJUDA}")),
             }

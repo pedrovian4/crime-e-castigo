@@ -58,6 +58,20 @@ pub struct Falas {
     pub despedida: Vec<String>,
     /// Quem sente a mão no bolso.
     pub carteira: Vec<String>,
+    /// Como cada um recebe o jogador conforme o que sabe dele (`memoria.rs`).
+    pub frio: Vec<String>,
+    pub com_medo: Vec<String>,
+    pub hostil: Vec<String>,
+    pub amiga: Vec<String>,
+    /// A amiga avisa que a polícia perguntou por ele.
+    pub aviso_guarda: Vec<String>,
+    /// O jogador pede desculpas, e o que ouve.
+    pub desculpa: Vec<String>,
+    pub desculpa_aceita: Vec<String>,
+    pub desculpa_recusa: Vec<String>,
+    /// Quem gosta dele fia; quem desconfia cobra mais e antes.
+    pub fia: Vec<String>,
+    pub caro: Vec<String>,
 }
 
 impl Falas {

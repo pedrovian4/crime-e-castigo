@@ -1,0 +1,72 @@
+// O que a rua conta de cada coisa que o jogador fez, em três idades: fresco (quem viu conta),
+// contado (já passou de boca em boca) e lenda (ninguém mais sabe de quem se trata).
+// Um teste confere que todo feito tem os três.
+(
+    boatos: {
+        Empurrou: (
+            fresco: "Um estudante de chapéu furado derrubou gente aqui na rua. Eu vi.",
+            contado: "Anda um moço por aí que não pede licença: empurra e vai embora.",
+            lenda: "Dizem que um louco saiu derrubando velhos pela praça.",
+            porfiri: "Contaram-me que o senhor anda derrubando gente pela rua. Nervos? Ou é a pressa de chegar a algum lugar?",
+        ),
+        Furtou: (
+            fresco: "Um estudante de chapéu furado meteu a mão no que não era dele. Eu vi.",
+            contado: "Dizem que anda um ladrão pela feira. Estudante, parece.",
+            lenda: "Assaltaram a feira em plena luz. Eram três, com facas.",
+            porfiri: "Uma mulher veio aqui queixar-se de um estudante de chapéu furado com a mão no bolso alheio. Há tantos estudantes de chapéu furado nesta cidade, não é?",
+        ),
+        Bateu: (
+            fresco: "Aquele moço pálido bateu num homem no meio da rua. Com estes olhos eu vi.",
+            contado: "Houve pancadaria na travessa. Um estudante, e não estava bêbado.",
+            lenda: "Mataram um a pauladas perto do canal, e o guarda nem apareceu.",
+            porfiri: "Disseram-me que o senhor bateu num homem em plena rua. Um rapaz tão estudioso! O que nos faz a febre.",
+        ),
+        Esmola: (
+            fresco: "Aquele estudante magro deu o último copeque a um velho. Nem casaco direito ele tem.",
+            contado: "Dizem que há um estudante que dá o que não tem.",
+            lenda: "Contam de um santo que anda de trapos pela Siénnaia.",
+        ),
+        Comprou: (
+            fresco: "O estudante pagou e não regateou.",
+            contado: "Há um moço que compra pão todo dia na mesma banca.",
+            lenda: "Dizem que os estudantes agora têm dinheiro.",
+        ),
+        Provocou: (
+            fresco: "Um estudante de chapéu furado insultou gente de bem aqui mesmo. Eu ouvi.",
+            contado: "Anda um moço brigão pelo bairro, desses que leem demais.",
+            lenda: "Os estudantes estão todos doidos: xingam quem passa.",
+            porfiri: "Soube que o senhor anda insultando gente na rua. Curioso. Quem tem a consciência leve não briga com desconhecidos.",
+        ),
+        Encarou: (
+            fresco: "Aquele ali fica parado olhando para a gente. Não gosto.",
+            contado: "Dizem que um moço ronda as portas, só olhando.",
+            lenda: "Há um mau-olhado solto pelo bairro.",
+        ),
+        Ajudou: (
+            fresco: "O estudante levantou o velho do chão e ainda limpou o casaco dele.",
+            contado: "Dizem que um moço socorreu um velho caído na travessa.",
+            lenda: "Ainda há gente boa nesta cidade, contam.",
+        ),
+        Desculpou: (
+            fresco: "Ele voltou e pediu desculpas. Estudante, mas educado.",
+            contado: "Dizem que o moço dos empurrões pediu perdão.",
+            lenda: "Contam que um pecador se ajoelhou no meio da praça.",
+        ),
+        Ameacou: (
+            fresco: "Um estudante de chapéu furado andava com um machado na mão, no meio da gente. Eu vi.",
+            contado: "Dizem que um moço anda armado de machado pelo bairro.",
+            lenda: "Há um lenhador doido solto na cidade, contam.",
+            porfiri: "Vieram me dizer que o senhor foi visto na rua com um machado. Um machado! Para que quer um machado um ex-estudante de Direito?",
+        ),
+        Sumiu: (
+            fresco: "Dizem que no verão passado um estudante sumiu daqui. Devia a todo mundo.",
+            contado: "Dizem que no verão passado um estudante sumiu daqui. Devia a todo mundo.",
+            lenda: "Dizem que no verão passado um estudante sumiu daqui. Uns falam do canal, outros da Sibéria.",
+        ),
+        Matou: (
+            fresco: "Mataram a velha do penhor e a irmã, a machadadas. A porta estava aberta.",
+            contado: "Foi um dos pintores do andar de baixo. Acharam os brincos com ele.",
+            lenda: "Dizem que a velha guardava ouro no colchão e que o diabo veio buscar.",
+        ),
+    },
+)

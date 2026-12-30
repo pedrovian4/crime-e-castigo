@@ -133,6 +133,8 @@ pub struct Vida {
     /// Laços armados: lugar e hora em que foram postos.
     pub armados: Vec<(String, f32)>,
     pub advertencias: u32,
+    /// Anda de cabeça descoberta: é pelo chapéu furado que o descrevem (`memoria.rs`).
+    pub sem_chapeu: bool,
     pub esmolas: u32,
     rezas: u32,
     velas: u32,
@@ -168,6 +170,7 @@ impl Default for Vida {
             },
             armados: Vec::new(),
             advertencias: 0,
+            sem_chapeu: false,
             esmolas: 0,
             rezas: 0,
             velas: 0,

@@ -43,6 +43,8 @@ pub struct Intencao {
     pub guardar: bool,
     /// Empurra com as duas mãos quem está na frente.
     pub empurrar: bool,
+    /// Tira ou põe o chapéu.
+    pub chapeu: bool,
     /// Numa conversa: a resposta escolhida direto pelo número (0 é a primeira).
     pub escolha: Option<usize>,
     /// Numa conversa: sobe (-1) ou desce (+1) na lista de respostas.
@@ -77,6 +79,8 @@ pub enum Acao {
     Anterior,
     Sobe,
     Desce,
+    /// Tira e põe o chapéu.
+    Chapeu,
 }
 
 #[derive(Clone, Copy)]
@@ -96,9 +100,9 @@ struct Atalho {
 }
 
 impl Acao {
-    pub const TODAS: [Acao; 13] = [
+    pub const TODAS: [Acao; 14] = [
         Acao::Interagir, Acao::Alternativa, Acao::Usar, Acao::Atirar, Acao::Guardar, Acao::Empurrar, Acao::Voltar,
-        Acao::Mapa, Acao::Hora, Acao::Proximo, Acao::Anterior, Acao::Sobe, Acao::Desce,
+        Acao::Mapa, Acao::Hora, Acao::Proximo, Acao::Anterior, Acao::Sobe, Acao::Desce, Acao::Chapeu,
     ];
 
     const fn atalho(self) -> Atalho {
@@ -118,6 +122,7 @@ impl Acao {
             Acao::Anterior => (Teclado(KeyCode::KeyB), B::DPadLeft, ["B", "direcional esquerda"], "anterior"),
             Acao::Sobe => (Teclado(KeyCode::ArrowUp), B::DPadUp, ["seta para cima", "direcional cima"], "cima"),
             Acao::Desce => (Teclado(KeyCode::ArrowDown), B::DPadDown, ["seta para baixo", "direcional baixo"], "baixo"),
+            Acao::Chapeu => (Teclado(KeyCode::KeyH), B::RightThumb, ["H", "apertar o analógico direito"], "chapeu"),
         };
         Atalho { tecla, botao, nomes, roteiro }
     }
@@ -403,6 +408,7 @@ fn ler(
     intencao.atirar = apertou(Acao::Atirar);
     intencao.guardar = apertou(Acao::Guardar);
     intencao.empurrar = apertou(Acao::Empurrar);
+    intencao.chapeu = apertou(Acao::Chapeu);
     intencao.voltar = apertou(Acao::Voltar) || teclas.just_pressed(KeyCode::Backspace);
     intencao.menu = i32::from(apertou(Acao::Desce)) - i32::from(apertou(Acao::Sobe));
     let digitos = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];

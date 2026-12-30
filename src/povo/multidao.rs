@@ -12,6 +12,7 @@ use crate::{
     povo::corpos::{Corpos, mirada},
     povo::marcha::{self, GradeDeGente, Vizinho},
     povo::almas::{self, Cidade, Paradeiro},
+    povo::memoria::{Atitude, Boatos, Contos, Feito, Lembranca, Memoria},
     povo::olhar::Fita,
     povo::rumos::Rumos,
     povo::sentidos::{self, Conduta, Ocasiao, Pes, Reacao, Reacoes},
@@ -24,7 +25,7 @@ use crate::{
     atmosfera::clima::Tempo,
     atmosfera::luz::{Atmosfera, Relogio},
     jogo::furto::olhar_do_feirante,
-    mundo::mapa::{Colisao, Mapa, Sorte},
+    mundo::mapa::{ALTO, Colisao, Mapa, Sorte},
     mundo::marcos::Postos,
     jogo::conversa::Conversa,
     jogo::vida::{Dicas, Empurrao, Fala, Fase, Fim, Flagrante, Som, Susto, Vida, Voz},
@@ -136,6 +137,13 @@ pub struct Pessoa {
     pub fita: (f32, f32),
     /// Quando aponta o jogador com o queixo.
     pub queixo: f32,
+    /// O que viveu com o jogador e o que ouviu contar dele (`memoria.rs`), e como o trata por isso.
+    pub memoria: Memoria,
+    pub atitude: Atitude,
+    /// Há quantos segundos o jogador o encara de perto. Negativo: já se incomodou, descansa.
+    pub(crate) encarado: f32,
+    /// A altura do chão onde pisa (a calçada é um degrau), e onde isso foi medido.
+    pub(crate) piso: (Vec2, f32),
 }
 
 /// Uma reação a caminho: entre entender e agir passa um tempo, diferente para cada um.
@@ -236,6 +244,10 @@ impl Pessoa {
             calado: 0.0,
             recolhido: false,
             membros: [Entity::PLACEHOLDER; 10],
+            memoria: Memoria::default(),
+            atitude: Atitude::Neutra,
+            encarado: 0.0,
+            piso: (Vec2::splat(f32::MAX), 0.0),
         }
     }
 
@@ -262,7 +274,8 @@ impl Pessoa {
     pub fn fitando(&self, agora: f32) -> Fita {
         if self.suspeita >= 0.5 || (agora >= self.fita.0 && agora < self.fita.1) {
             Fita::Encara
-        } else if self.suspeita >= 0.2 {
+        } else if self.suspeita >= 0.2 || matches!(self.atitude, Atitude::Desconfiada | Atitude::Hostil) {
+            // Quem tem motivo para desconfiar não tira os olhos dele.
             Fita::Olhos
         } else {
             Fita::Nada
@@ -283,7 +296,14 @@ impl Pessoa {
             Estado::Atendendo if self.base == Estado::Posto && self.suspeita < 0.5 => Cara { alegria: 0.45, ..default() },
             // Quem desconfia fecha a cara.
             _ if self.suspeita >= 0.5 => Cara { desprezo: 0.5, raiva: 0.25 * self.suspeita, ..default() },
-            _ => Cara::default(),
+            // E a cara de cada um diz o que ele pensa do jogador.
+            _ => match self.atitude {
+                Atitude::Hostil => Cara { desprezo: 0.55, raiva: 0.3, ..default() },
+                Atitude::ComMedo => Cara { medo: 0.45, ..default() },
+                Atitude::Desconfiada => Cara { desprezo: 0.3, ..default() },
+                Atitude::Amiga if self.estado == Estado::Atendendo => Cara { alegria: 0.5, ..default() },
+                _ => Cara::default(),
+            },
         };
         let comigo = matches!(self.estado, Estado::Atendendo | Estado::Advertindo);
         Postura { tonto: self.estado == Estado::Cambaleando, parado, comigo, cara, semente: self.semente }
@@ -318,6 +338,8 @@ struct Roda {
     conversa: usize,
     linha: usize,
     proxima: f32,
+    /// Quando alguém ali contou um boato pela última vez.
+    contou: f32,
 }
 
 #[derive(Resource, Default)]
@@ -444,7 +466,7 @@ fn povoar(
                     vestir(&mut commands, figurino, &materiais.liso, p, lugar)
                 })
                 .collect();
-            rodas.rodas.push(Roda { centro: canto, gente, conversa: sorteio.ate(1000), linha: 0, proxima: sorteio.entre(0.0, 6.0) });
+            rodas.rodas.push(Roda { centro: canto, gente, conversa: sorteio.ate(1000), linha: 0, proxima: sorteio.entre(0.0, 6.0), contou: -40.0 });
             i += em_roda;
             continue;
         }
@@ -573,7 +595,15 @@ fn mover(
                     }
                 }
                 let hesita = if agora < p.apalpa.1 { 0.0 } else if agora < p.espia_ate { 0.45 } else { 1.0 };
-                let quer = falta / d.max(1e-3) * p.velocidade * p.porte.sqrt() * pressa * cisma * hesita;
+                let mut quer = falta / d.max(1e-3) * p.velocidade * p.porte.sqrt() * pressa * cisma * hesita;
+                // Quem tem medo dele passa longe e aperta o passo: muda de calçada.
+                if p.atitude == Atitude::ComMedo {
+                    let dele = aqui - centro;
+                    let perto = 1.0 - dele.length() / 8.0;
+                    if perto > 0.0 {
+                        quer = quer * (1.0 + 0.35 * perto) + dele.normalize_or_zero() * 1.5 * perto;
+                    }
+                }
                 if aqui.distance_squared(centro) < DESVIA_ATE * DESVIA_ATE {
                     let feitio = marcha::feitio(p.tipo);
                     let eu = Vizinho { chave: entidade.index_u32(), em: aqui, vel: p.vel, raio: RAIO, vez: marcha::vez(p.tipo) };
@@ -626,7 +656,24 @@ fn mover(
         p.fase += andou * 4.2;
         // Quem tem corpo esculpido sobe e desce pela própria bacia, com os pés no chão.
         let pisada = if p.encorpado || p.estado == Estado::Cambaleando { 0.0 } else { p.fase.sin().abs() * 0.03 * p.passo.min(1.5) };
-        transform.translation = Vec3::new(novo.x, if p.recolhido { -200.0 } else { pisada }, novo.y);
+        // A calçada é um degrau de quinze centímetros: quem pisa nela sobe. Mede-se de perto e a cada passo.
+        let piso = if novo.distance_squared(centro) < DETALHE * DETALHE {
+            if novo.distance_squared(p.piso.0) > 0.09 {
+                p.piso = (novo, if mapa.sobre(ALTO, novo) { 0.15 } else { 0.0 });
+            }
+            p.piso.1
+        } else {
+            0.0
+        };
+        let antes = transform.translation.y;
+        let altura = if p.recolhido {
+            -200.0
+        } else if antes < -100.0 {
+            pisada + piso
+        } else {
+            pisada + piso + (antes - pisada - piso) * (-14.0 * dt).exp()
+        };
+        transform.translation = Vec3::new(novo.x, altura, novo.y);
         if p.estado != Estado::Andando {
             p.vel = (novo - aqui) / dt;
         }
@@ -647,6 +694,20 @@ fn mover(
 pub struct Moradores {
     pub cidade: Cidade,
     pub corpo: Vec<Option<Entity>>,
+    /// O que cada alma sabe do jogador. Quem está em cena leva uma cópia no corpo.
+    pub memorias: Vec<Memoria>,
+    /// A semente com que a cidade foi povoada.
+    pub semente: u64,
+}
+
+impl Moradores {
+    /// O corpo sai de cena: o que ele viveu fica com a alma.
+    fn guardar(memorias: &mut [Memoria], alma: u32, p: &Pessoa) {
+        if let Some(memoria) = memorias.get_mut(alma as usize) {
+            memoria.fatos = p.memoria.fatos;
+            memoria.ouviu |= p.memoria.ouviu;
+        }
+    }
 }
 
 /// Quantas almas a cidade tem.
@@ -659,9 +720,10 @@ fn fundar(mut commands: Commands, mapa: Res<Mapa>, elenco: Res<Elenco>, config: 
     let antes = std::time::Instant::now();
     let rumos = Rumos::novos(&mapa);
     let tipos: Vec<Tipo> = elenco.figurinos.iter().map(|f| f.tipo).collect();
-    let cidade = Cidade::nova(&rumos, almas::carregar_rotinas()?, &tipos, ALMAS, config.semente.unwrap_or(1865));
+    let semente = config.semente.unwrap_or(1865);
+    let cidade = Cidade::nova(&rumos, almas::carregar_rotinas()?, &tipos, ALMAS, semente);
     info!("almas: {} na cidade, {} destinos, em {:?}", cidade.almas.len(), rumos.destinos.len(), antes.elapsed());
-    commands.insert_resource(Moradores { corpo: vec![None; cidade.almas.len()], cidade });
+    commands.insert_resource(Moradores { corpo: vec![None; cidade.almas.len()], memorias: vec![Memoria::default(); cidade.almas.len()], cidade, semente });
     commands.insert_resource(rumos);
     Ok(())
 }
@@ -718,7 +780,7 @@ fn habitar(
     // a cidade em volta toma o seu lugar de uma vez.
     let primeiro = estava.replace(centro).is_none_or(|antes| antes.distance_squared(centro) > 30.0 * 30.0);
     let escondido = |ponto: Vec2| primeiro || !a_vista(&colisao, centro, frente, ponto);
-    let Moradores { cidade, corpo } = &mut *moradores;
+    let Moradores { cidade, corpo, memorias, .. } = &mut *moradores;
 
     // Quem foi longe demais sai de cena; quem está fora dela fica à disposição.
     let (mut livres, mut passantes): (Vec<(Entity, Tipo)>, Vec<(Entity, Tipo, Vec2)>) = (Vec::new(), Vec::new());
@@ -733,6 +795,7 @@ fn habitar(
         match p.alma {
             Some(alma) if longe => {
                 corpo[alma as usize] = None;
+                Moradores::guardar(memorias, alma, &p);
                 p.sair(agora);
                 if primeiro {
                     livres.push((entidade, p.tipo));
@@ -778,6 +841,8 @@ fn habitar(
                 corpo[i] = None;
                 continue;
             }
+            // O que viveu em cena vai para a alma; o que a alma ouviu fora de cena vem para o corpo.
+            (memorias[i].fatos, p.memoria.ouviu) = (p.memoria.fatos, memorias[i].ouviu);
             // Quem está reagindo a alguma coisa termina primeiro.
             if !matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Voltando) || p.pendente.is_some() {
                 continue;
@@ -795,6 +860,7 @@ fn habitar(
             } else if p.chegou && entra && p.estado == Estado::Roda && escondido(em) {
                 // Chegou à porta e ninguém está olhando: entrou.
                 corpo[i] = None;
+                Moradores::guardar(memorias, i as u32, &p);
                 p.sair(agora);
             }
             continue;
@@ -820,6 +886,7 @@ fn habitar(
         let velho = std::mem::replace(&mut *p, nova);
         (p.membros, p.vulto, p.solto) = (velho.membros, velho.vulto, true);
         (p.alma, p.destino, p.entra, p.velocidade) = (Some(i as u32), Some(alvo), entra, alma.passo);
+        p.memoria = memorias[i];
         let em = match onde {
             Paradeiro::Indo { volta, .. } => {
                 (p.de, p.para) = if volta { (b, a) } else { (a, b) };
@@ -1047,7 +1114,11 @@ pub(crate) fn contato(
     // Quem é abordado diz alguma coisa antes de ouvir: o que tem na cabeça, o tempo que faz.
     let chance = sorte.ate(100);
     let texto = match p.tipo {
+        // Quem tem contas com ele diz primeiro o que pensa.
+        _ if p.atitude == Atitude::ComMedo => Falas::uma(&falas.com_medo, sorte),
+        _ if p.atitude == Atitude::Hostil => Falas::uma(&falas.hostil, sorte),
         Tipo::Guarda if vida.calor > 30.0 => Falas::uma(&falas.desconfia, sorte),
+        _ if p.atitude == Atitude::Amiga && chance < 70 => Falas::uma(&falas.amiga, sorte),
         _ if vida.consciencia < 40.0 && chance < 50 => Falas::uma(&falas.doente, sorte),
         _ if atmosfera.noite > 0.6 && chance < 40 => Falas::uma(&falas.noite, sorte),
         // O tempo é assunto de todo mundo.
@@ -1102,6 +1173,7 @@ fn vigiar(
     jogador: Single<(&Transform, &Jogador)>,
     mut gente: Query<(Entity, &mut Pessoa, &Transform), Without<Jogador>>,
     mut flagrantes: MessageWriter<Flagrante>,
+    mut lembrancas: MessageWriter<Lembranca>,
     mut quadro: Local<u32>,
     mut ja_gritaram: Local<f32>,
 ) {
@@ -1151,6 +1223,8 @@ fn vigiar(
                 p.certo_ate = agora + 20.0;
                 let ocasiao = conduta.ocasiao();
                 agendar(&mut p, &reacoes, ocasiao, agora, aqui, Some((1.0, 0)));
+                // Quem viu lembra, e conta.
+                lembrancas.write(Lembranca { quem: entidade, feito: if ocasiao == Ocasiao::Violencia { Feito::Ameacou } else { Feito::Furtou } });
                 // A rua inteira vendo a mesma coisa é uma queixa só, não uma por pessoa.
                 if agora >= *ja_gritaram {
                     *ja_gritaram = agora + 15.0;
@@ -1316,6 +1390,7 @@ fn alarmar(
 fn prosear(
     tempo: Res<Time>,
     falas: Res<Falas>,
+    (boatos, contos, relogio): (Res<Boatos>, Res<Contos>, Res<Relogio>),
     jogador: Single<&Transform, With<Jogador>>,
     mut rodas: ResMut<Rodas>,
     mut gente: Query<(&mut Pessoa, &Transform), Without<Jogador>>,
@@ -1331,11 +1406,35 @@ fn prosear(
             continue;
         }
         let conversa = &falas.conversas[roda.conversa % falas.conversas.len()];
+        // A roda que fala dele se cala quando ele chega perto: é o jeito mais barato de dizer que sabem.
+        if roda.centro.distance_squared(aqui) < 6.0 * 6.0 {
+            let contra = roda.gente.iter().filter(|&&e| gente.get(e).is_ok_and(|(p, _)| p.atitude >= Atitude::Desconfiada)).count();
+            if contra * 2 >= roda.gente.len() {
+                for &membro in &roda.gente {
+                    if let Ok((mut p, _)) = gente.get_mut(membro) {
+                        p.calado = p.calado.max(agora + 1.5);
+                    }
+                }
+                roda.proxima = agora + 2.0;
+                continue;
+            }
+        }
         let vez = roda.gente[roda.linha % roda.gente.len()];
         let Ok((mut p, t)) = gente.get_mut(vez) else { continue };
         if p.estado != Estado::Roda || p.recolhido {
             roda.proxima = agora + 2.0;
             continue;
+        }
+        // Entre um assunto e outro, quem ouviu alguma coisa conta. O boato se ouve antes de doer.
+        if roda.linha == 0 && agora >= roda.contou + 40.0 {
+            if let Some((_, boato)) = boatos.para_contar(p.memoria.ouviu).filter(|_| sorte.ate(100) < 45) {
+                let texto = contos.de(boato, relogio.dia).to_string();
+                roda.contou = agora;
+                roda.proxima = agora + 3.0 + texto.chars().count() as f32 * 0.05;
+                falar.write(Fala { quem: p.tipo.nome(), texto, em: t.translation + Vec3::Y * 1.6, voz: p.voz, direta: false });
+                p.gesto = agora + 2.6;
+                continue;
+            }
         }
         // Quem se calou segura a roda inteira: a conversa espera por ele.
         if agora < p.calado {

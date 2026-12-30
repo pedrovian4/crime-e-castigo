@@ -385,4 +385,52 @@
         "Tira a mão daí! Guarda! Guarda!",
         "Estão me roubando! Peguem esse aí!",
     ],
+    frio: [
+        "Não tenho tempo para conversa.",
+        "Pergunte a outro.",
+        "Hm. Tenho o que fazer.",
+    ],
+    com_medo: [
+        "Não me faça mal, pelo amor de Deus.",
+        "Deixe-me passar, moço. Eu não vi nada.",
+        "Já vou indo, já vou indo.",
+    ],
+    hostil: [
+        "Com o senhor eu não falo.",
+        "Suma daqui antes que eu chame o guarda.",
+        "O senhor de novo? Tem coragem.",
+    ],
+    amiga: [
+        "Ah, é o senhor! Deus o guarde.",
+        "O moço de novo. Como vai essa saúde?",
+        "Para o senhor sempre tenho um minuto.",
+    ],
+    aviso_guarda: [
+        "O guarda andou perguntando por um estudante magro, de chapéu furado. Tome cuidado, moço.",
+        "Ontem um homem da delegacia quis saber quem o senhor era. Eu disse que não conhecia.",
+        "Fique longe da praça hoje. Estão procurando um rapaz parecido com o senhor.",
+    ],
+    desculpa: [
+        "Peço desculpas pelo outro dia. Eu não estava em mim.",
+        "Perdoe. Ando doente, não sei o que faço.",
+        "Fui grosseiro com o senhor. Desculpe.",
+    ],
+    desculpa_aceita: [
+        "Está bem, está bem. Quem nunca perdeu a cabeça nesta cidade.",
+        "Deus perdoa, eu também. Mas não repita.",
+        "Vá, vá. Está desculpado. E coma alguma coisa, que o senhor está verde.",
+    ],
+    desculpa_recusa: [
+        "Desculpa não enche barriga.",
+        "Guarde as suas desculpas.",
+        "Disso eu não me esqueço, moço. Passe bem.",
+    ],
+    fia: [
+        "Leve, leve. O senhor paga quando puder.",
+        "Para o senhor eu fio. Não conte a ninguém.",
+    ],
+    caro: [
+        "Para o senhor é um copeque a mais. E o dinheiro na mão antes.",
+        "Pague primeiro. Já me contaram umas coisas.",
+    ],
 )

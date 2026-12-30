@@ -18,6 +18,10 @@ use crate::{
         jogador::{Assento, Jogador},
         vida::{Fim, Vida},
     },
+    povo::{
+        memoria::{Boatos, Lembrado},
+        multidao::Moradores,
+    },
 };
 
 const VERSAO: u32 = 1;
@@ -33,6 +37,9 @@ pub struct Guardado {
     mao: Option<Peca>,
     /// Onde estava e para onde olhava.
     onde: (f32, f32, f32),
+    /// O que a cidade sabe dele: boatos e a memória de cada um.
+    #[serde(default)]
+    cidade: Lembrado,
 }
 
 /// Onde o jogo guarda a vida em curso. `None` quando não se salva (modos de teste).
@@ -84,7 +91,7 @@ fn pasta_de_dados() -> Option<PathBuf> {
 pub fn plugin(app: &mut App) {
     let config = app.world().resource::<Config>();
     // Partida de teste (roteiro, capítulo, lugar pedido) não toca na vida de ninguém.
-    let de_teste = config.roteirizado() || config.capitulo.is_some() || config.aqui.is_some() || config.em.is_some() || config.consciencia.is_some();
+    let de_teste = config.roteirizado() || config.capitulo.is_some() || config.aqui.is_some() || config.em.is_some() || config.consciencia.is_some() || config.boato.is_some();
     let caminho = match &config.salvo {
         Some(caminho) => Some(PathBuf::from(caminho)),
         None if de_teste => None,
@@ -105,9 +112,14 @@ fn continuar(
     mut relogio: ResMut<Relogio>,
     mut historia: ResMut<Historia>,
     mut maos: ResMut<Maos>,
+    mut boatos: ResMut<Boatos>,
+    moradores: Option<ResMut<Moradores>>,
     jogador: Single<(&mut Jogador, &mut Transform)>,
 ) {
     let Some(guardado) = ler(&arquivo.0) else { return };
+    if let Some(mut moradores) = moradores {
+        guardado.cidade.clone().devolver(&mut moradores, &mut boatos);
+    }
     let (mut jogador, mut transform) = jogador.into_inner();
     *vida = guardado.vida;
     (relogio.hora, relogio.dia) = guardado.relogio;
@@ -123,6 +135,7 @@ fn guardar(
     arquivo: Res<Arquivo>,
     tempo: Res<Time>,
     (vida, relogio, historia, maos, fim, assento): (Res<Vida>, Res<Relogio>, Res<Historia>, Res<Maos>, Res<Fim>, Res<Assento>),
+    (boatos, moradores): (Res<Boatos>, Option<Res<Moradores>>),
     jogador: Single<&Jogador>,
     mut eventos: MessageReader<EventoOcorreu>,
     mut notas: MessageReader<Nota>,
@@ -146,6 +159,7 @@ fn guardar(
         historia: historia.guardar(agora),
         mao: maos.peca(),
         onde: (jogador.em.x, jogador.em.y, jogador.guinada),
+        cidade: moradores.map(|m| Lembrado::de(&m, &boatos)).unwrap_or_default(),
     };
     match escrever(&arquivo.0, &guardado) {
         Ok(()) => info!("salvar: vida guardada"),
@@ -162,7 +176,7 @@ mod testes {
         let mut vida = Vida::default();
         (vida.copeques, vida.consciencia) = (42, 37.5);
         vida.casaco.dar(Item::Pao);
-        Guardado { versao: VERSAO, vida, relogio: (19.25, 3), historia: HistoriaGuardada::default(), mao: Some(Item::Machado.into()), onde: (10.0, -20.0, 1.5) }
+        Guardado { versao: VERSAO, vida, relogio: (19.25, 3), historia: HistoriaGuardada::default(), mao: Some(Item::Machado.into()), onde: (10.0, -20.0, 1.5), cidade: Lembrado::default() }
     }
 
     fn pasta(nome: &str) -> PathBuf {

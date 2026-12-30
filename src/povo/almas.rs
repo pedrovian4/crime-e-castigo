@@ -23,6 +23,7 @@ use crate::{
 const SEGUNDOS: f32 = 1.0 / Relogio::RITMO;
 /// Quanto tempo tem de haver entre dois compromissos em lugares diferentes, em horas: é o que
 /// leva atravessar a vizinhança inteira (duas vezes `VIZINHANCA`) no passo mais lento.
+#[cfg(test)]
 pub const FOLGA: f32 = 2.0 * VIZINHANCA / (PASSO.0 * SEGUNDOS);
 /// O passo de quem não tem corpo, em metros por segundo: do mais lento ao mais ligeiro.
 const PASSO: (f32, f32) = (1.06, 1.38);

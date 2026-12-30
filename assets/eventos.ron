@@ -631,6 +631,8 @@
         requer: ["polia"],
         acoes: [
             Dizer("Porfíri", "Ah, o senhor! Eu o esperava. Todos os clientes da velha já vieram, só faltava o senhor. O seu relógio está anotado, fique tranquilo."),
+            // O que a rua contou dele e chegou a um guarda. Sem nada na gaveta, Porfíri fala do calor.
+            DizerBoato(quem: "Porfíri", minimo: 0.3, senao: "Que calor, hein? Petersburgo no verão enlouquece qualquer um. Até gente séria."),
             Dizer("Porfíri", "Li o seu artigo, sabe? \"Sobre o crime\". Há os homens ordinários e os extraordinários, e estes podem passar por cima de certos obstáculos. É isso?"),
             Escolha(
                 titulo: "Ele pisca um olho, como quem ri. O que responder?",
@@ -755,6 +757,7 @@
         requer: ["chamado"],
         acoes: [
             Dizer("Porfíri", "Sente-se, sente-se. Eu não prendo ninguém cedo demais. Deixo o homem solto, e ele mesmo fica rodando em volta de mim, feito mariposa em volta da vela."),
+            DizerBoato(quem: "Porfíri", minimo: 0.3, senao: "A cidade fala, sabe? Fala de tudo. Do senhor, por enquanto, não me disseram nada."),
             Dizer("Porfíri", "Ele não foge. Para onde? É pela psicologia que ele não me foge."),
             Escolha(
                 titulo: "Ele anda pela sala, rindo, sem tirar os olhos de você.",

@@ -12,6 +12,7 @@ pub mod gente;
 pub mod gestos;
 pub mod jeito;
 pub mod marcha;
+pub mod memoria;
 pub mod multidao;
 pub mod olhar;
 pub mod rosto;
