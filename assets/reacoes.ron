@@ -1,0 +1,17 @@
+// O que cada gente faz quando entende o que viu. Muda sem recompilar; um teste confere que
+// todos os tipos têm as quatro colunas.
+//
+// furto: viu a mão no bolso de outro. violencia: viu arma ou sangue. tranco: levou um
+// encontrão. gritaria: não viu nada, só ouviu ou viu os outros correrem.
+(
+    reacoes: {
+        Operario: (furto: Ignora, violencia: Encara, tranco: Devolve, gritaria: Olha),
+        Mercador: (furto: Grita, violencia: Recolhe, tranco: Xinga, gritaria: Recolhe),
+        Estudante: (furto: Ignora, violencia: Paralisa, tranco: Desculpa, gritaria: VaiVer),
+        Guarda: (furto: Persegue, violencia: Persegue, tranco: Adverte, gritaria: VaiVer),
+        Mulher: (furto: Cochicha, violencia: Foge, tranco: Xinga, gritaria: Para),
+        Senhora: (furto: MaoAoPeito, violencia: Grita, tranco: ChamaOGuarda, gritaria: Foge),
+        Velho: (furto: Resmunga, violencia: Paralisa, tranco: Cai, gritaria: Ignora),
+        Menino: (furto: Aponta, violencia: Foge, tranco: Chora, gritaria: VaiVer),
+    },
+)

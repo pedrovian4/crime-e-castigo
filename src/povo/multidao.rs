@@ -11,6 +11,7 @@ use crate::{
     config::Config,
     povo::corpos::{Corpos, mirada},
     povo::marcha::{self, GradeDeGente, Vizinho},
+    povo::sentidos::{self, Conduta, Ocasiao, Pes, Reacao, Reacoes},
     medicao::{Trecho, cronometrar},
     povo::rosto::Cara,
     interface::entrada::Intencao,
@@ -112,7 +113,45 @@ pub struct Pessoa {
     pub espia_ate: f32,
     /// Parou para apalpar o bolso: desde quando e até quando.
     pub apalpa: (f32, f32),
+    /// O quanto desconfia do jogador, de 0 a 1 (`sentidos.rs`), e até quando não se alarma de novo.
+    pub suspeita: f32,
+    pub(crate) certo_ate: f32,
+    /// O que vai fazer daqui a um instante: ninguém reage no mesmo quadro em que vê.
+    pub(crate) pendente: Option<Pendente>,
 }
+
+/// Uma reação a caminho: entre entender e agir passa um tempo, diferente para cada um.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pendente {
+    quando: f32,
+    estado: Option<(Estado, f32)>,
+    foco: Vec2,
+    fala: Option<&'static str>,
+    /// Grito que chama o guarda.
+    alarde: bool,
+    /// Reação forte: os outros reagem a ela, com esta força e este número de saltos.
+    eco: Option<(f32, u8)>,
+}
+
+/// Uma reação que os outros viram: quem não viu o crime vê a fuga.
+#[derive(Clone, Copy)]
+struct Eco {
+    em: Vec2,
+    forca: f32,
+    saltos: u8,
+}
+
+/// O que as testemunhas ainda vão contar ao guarda. O jogador tem uns segundos para sumir.
+#[derive(Resource, Default)]
+struct Denuncias {
+    pendentes: Vec<(f32, Vec2, f32, usize)>,
+    ecos: Vec<Eco>,
+}
+
+/// Segundos entre o ato e a queixa chegar a quem importa.
+const DENUNCIA: f32 = 4.0;
+/// Até onde alguém acompanha o que o jogador faz.
+const VIGIA_ATE: f32 = 30.0;
 
 /// O que o corpo precisa saber para se mexer.
 pub struct Postura {
@@ -137,10 +176,13 @@ impl Pessoa {
             Estado::Cambaleando => Cara { medo: 0.6, raiva: 0.3, ..default() },
             Estado::Advertindo => Cara { raiva: 0.8, ..default() },
             // Quem vende sorri a quem compra.
-            Estado::Atendendo if self.base == Estado::Posto => Cara { alegria: 0.45, ..default() },
+            Estado::Atendendo if self.base == Estado::Posto && self.suspeita < 0.5 => Cara { alegria: 0.45, ..default() },
+            // Quem desconfia fecha a cara.
+            _ if self.suspeita >= 0.5 => Cara { desprezo: 0.5, raiva: 0.25 * self.suspeita, ..default() },
             _ => Cara::default(),
         };
-        let comigo = matches!(self.estado, Estado::Atendendo | Estado::Advertindo);
+        // Quem notou o jogador já o acompanha com os olhos, antes de virar a cabeça.
+        let comigo = matches!(self.estado, Estado::Atendendo | Estado::Advertindo) || self.suspeita >= 0.2;
         Postura { tonto: self.estado == Estado::Cambaleando, parado, comigo, cara, semente: self.semente }
     }
 
@@ -188,7 +230,9 @@ pub fn plugin(app: &mut App) {
         .add_message::<AbrirAlas>()
         .add_systems(PostStartup, povoar)
         .init_resource::<GradeDeGente>()
-        .add_systems(Update, (enxergar, mover, reciclar, alarmar, contato, prosear, animar).chain().in_set(Fase::Gente));
+        .init_resource::<Denuncias>()
+        .add_systems(PreStartup, sentidos::carregar)
+        .add_systems(Update, (enxergar, mover, reciclar, vigiar, alarmar, contato, prosear, animar).chain().in_set(Fase::Gente));
 }
 
 /// Um coche vem vindo por aqui, neste rumo: quem está na frente dele sai para o lado.
@@ -295,6 +339,9 @@ fn povoar(
         hesita_em: 0.0,
         espia_ate: 0.0,
         apalpa: (0.0, 0.0),
+        suspeita: 0.0,
+        certo_ate: 0.0,
+        pendente: None,
         voz: voz_de(tipo, &mut sorte),
         de: 0,
         para: 0,
@@ -724,37 +771,208 @@ pub(crate) fn contato(
 }
 
 /// Quem está na rua vê e ouve: o delito vira atenção da polícia, o estrondo vira susto.
+/// Agenda a reação de alguém que entendeu o que viu ou ouviu, conforme quem ele é.
+fn agendar(p: &mut Pessoa, reacoes: &Reacoes, ocasiao: Ocasiao, agora: f32, foco: Vec2, onda: Option<(f32, u8)>) {
+    let reacao: Reacao = reacoes.de(p.tipo, ocasiao);
+    let sorte = p.sorte.entre(0.0, 1.0);
+    let estado = match reacao.pes() {
+        Pes::Segue => None,
+        Pes::Olha(dura) => Some((Estado::Atendendo, dura)),
+        Pes::Foge(dura) => Some((Estado::Fugindo, dura)),
+        Pes::VaiAteEle => Some((Estado::Advertindo, 0.0)),
+    };
+    // Quem vende não larga a banca: olha, grita, mas não sai do posto.
+    let estado = estado.filter(|_| p.base != Estado::Posto);
+    p.pendente = Some(Pendente {
+        quando: agora + sentidos::atraso(ocasiao, p.tipo, sorte),
+        estado,
+        foco,
+        fala: reacao.fala(ocasiao),
+        alarde: reacao.alarde(),
+        eco: onda.filter(|_| reacao.contagia()).and_then(|(forca, saltos)| sentidos::eco(forca, saltos)),
+    });
+}
+
+/// Quem está perto acompanha o que o jogador faz. A suspeita enche com o que cada um **vê**:
+/// de costas, atrás da esquina ou no escuro, não vê. O corpo mostra em que ponto está: o olho
+/// salta, depois a pessoa para e se cala, e só com a certeza ela age.
+fn vigiar(
+    tempo: Res<Time>,
+    atmosfera: Res<Atmosfera>,
+    colisao: Res<Colisao>,
+    reacoes: Res<Reacoes>,
+    maos: Res<crate::jogo::eu::Maos>,
+    mao_alheia: Res<crate::jogo::furto::MaoAlheia>,
+    jogador: Single<(&Transform, &Jogador)>,
+    mut gente: Query<(Entity, &mut Pessoa, &Transform), Without<Jogador>>,
+    mut flagrantes: MessageWriter<Flagrante>,
+    mut quadro: Local<u32>,
+    mut ja_gritaram: Local<f32>,
+) {
+    /// Cada um olha uma vez a cada tantos quadros: a vigilância não precisa de 60 Hz, e os
+    /// raios contra as paredes ficam espalhados.
+    const VEZ: u32 = 6;
+    let (agora, dt) = (tempo.elapsed_secs(), tempo.delta_secs() * VEZ as f32);
+    *quadro = quadro.wrapping_add(1);
+    let (eu, andando) = *jogador;
+    let aqui = eu.translation.xz();
+    let conduta = Conduta {
+        machado: maos.segura == Some(crate::jogo::eu::Item::Machado),
+        mao_no_bolso: mao_alheia.ocupada(),
+        correndo: andando.velocidade.length() > 3.6 && atmosfera.chuva < 0.3,
+        sangue: false,
+    };
+    for (entidade, mut p, transform) in &mut gente {
+        if p.recolhido || entidade.index_u32().wrapping_add(*quadro) % VEZ != 0 {
+            continue;
+        }
+        let de = transform.translation.xz();
+        if de.distance_squared(aqui) > VIGIA_ATE * VIGIA_ATE {
+            p.suspeita = (p.suspeita - 0.15 * dt).max(0.0);
+            continue;
+        }
+        // A vítima do furto sente pelo bolso, não pelos olhos (`furto.rs`).
+        let conduta = Conduta { mao_no_bolso: conduta.mao_no_bolso && p.sente == 0.0, ..conduta };
+        let mut nota = sentidos::visao(de, (transform.rotation * Vec3::NEG_Z).xz(), aqui, atmosfera.noite * (1.0 - 0.5 * atmosfera.lampioes), atmosfera.chuva);
+        if nota >= sentidos::VE && conduta.taxa() > 0.0 && colisao.tapada(de, aqui) {
+            nota = 0.0;
+        }
+        let antes = sentidos::fase(p.suspeita);
+        p.suspeita = sentidos::suspeitar(p.suspeita, nota, &conduta, dt);
+        let depois = sentidos::fase(p.suspeita);
+        if depois <= antes {
+            continue;
+        }
+        match depois {
+            sentidos::Fase::Desconfia => {
+                // Para, vira para ele e se cala.
+                p.calado = p.calado.max(agora + 3.0);
+                if matches!(p.estado, Estado::Andando | Estado::Roda) {
+                    p.reagir(Estado::Atendendo, agora + 1.4, aqui);
+                }
+            }
+            sentidos::Fase::Certeza if agora >= p.certo_ate && p.pendente.is_none() => {
+                p.certo_ate = agora + 20.0;
+                let ocasiao = conduta.ocasiao();
+                agendar(&mut p, &reacoes, ocasiao, agora, aqui, Some((1.0, 0)));
+                // A rua inteira vendo a mesma coisa é uma queixa só, não uma por pessoa.
+                if agora >= *ja_gritaram {
+                    *ja_gritaram = agora + 15.0;
+                    flagrantes.write(Flagrante { em: aqui, gravidade: if ocasiao == Ocasiao::Violencia { 10.0 } else { 8.0 } });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn alarmar(
     tempo: Res<Time>,
+    atmosfera: Res<Atmosfera>,
+    colisao: Res<Colisao>,
+    reacoes: Res<Reacoes>,
     mut vida: ResMut<Vida>,
-    mut flagrantes: MessageReader<Flagrante>,
-    mut sustos: MessageReader<Susto>,
-    mut alas: MessageReader<AbrirAlas>,
+    mut denuncias: ResMut<Denuncias>,
+    jogador: Single<&Transform, With<Jogador>>,
+    mensagens: (MessageReader<Flagrante>, MessageReader<Susto>, MessageReader<AbrirAlas>, MessageWriter<Fala>),
     mut gente: Query<(Entity, &mut Pessoa, &Transform), Without<Jogador>>,
 ) {
+    let (mut flagrantes, mut sustos, mut alas, mut falar) = mensagens;
     let agora = tempo.elapsed_secs();
+    let (noite, chuva) = (atmosfera.noite * (1.0 - 0.5 * atmosfera.lampioes), atmosfera.chuva);
+    let aqui = jogador.translation.xz();
+    let ve = |p: &Pessoa, t: &Transform, alvo: Vec2| {
+        let de = t.translation.xz();
+        !p.recolhido && de.distance_squared(alvo) < 30.0 * 30.0 && sentidos::visao(de, (t.rotation * Vec3::NEG_Z).xz(), alvo, noite, chuva) >= sentidos::VE && !colisao.tapada(de, alvo)
+    };
+    let livre = |p: &Pessoa| p.pendente.is_none() && matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Voltando | Estado::Posto);
+
+    // As reações que já venceram o tempo de cair em si.
+    let mut chamam_o_guarda: Option<Vec2> = None;
+    for (_, mut p, t) in &mut gente {
+        let Some(pendente) = p.pendente.filter(|pendente| agora >= pendente.quando) else { continue };
+        p.pendente = None;
+        if let Some((estado, dura)) = pendente.estado {
+            p.reagir(estado, agora + dura, pendente.foco);
+        }
+        if let Some(texto) = pendente.fala {
+            falar.write(p.diz(t.translation, texto));
+            p.calado = agora + 4.0;
+        }
+        if pendente.alarde {
+            chamam_o_guarda = Some(pendente.foco);
+        }
+        if let Some((forca, saltos)) = pendente.eco {
+            denuncias.ecos.push(Eco { em: t.translation.xz(), forca, saltos });
+        }
+    }
+    // A onda: quem não viu o crime vê a fuga ou ouve o grito, e reage sem saber de quê.
+    for eco in std::mem::take(&mut denuncias.ecos) {
+        for (_, mut p, t) in &mut gente {
+            let d = t.translation.xz().distance(eco.em);
+            if d > 0.5 && d < 12.0 * eco.forca && livre(&p) && p.base != Estado::Posto && ve(&p, t, eco.em) {
+                agendar(&mut p, &reacoes, Ocasiao::Gritaria, agora, eco.em, Some((eco.forca, eco.saltos)));
+            }
+        }
+    }
+
     for flagrante in flagrantes.read() {
+        let ocasiao = if flagrante.gravidade >= 20.0 { Ocasiao::Violencia } else { Ocasiao::Furto };
         let mut testemunhas = 0;
         let mut guarda: Option<(f32, Entity)> = None;
-        for (entidade, p, t) in &gente {
+        for (entidade, mut p, t) in &mut gente {
             if p.recolhido {
                 continue;
             }
             let d = t.translation.xz().distance(flagrante.em);
-            if d < 18.0 {
+            // Testemunha é quem viu: de costas ou do outro lado do prédio não conta.
+            let viu = ve(&p, t, flagrante.em);
+            if viu {
                 testemunhas += 1;
+                p.suspeita = p.suspeita.max(0.9);
+                if livre(&p) && agora >= p.certo_ate {
+                    p.certo_ate = agora + 20.0;
+                    agendar(&mut p, &reacoes, ocasiao, agora, flagrante.em, Some((1.0, 0)));
+                }
+            } else if ocasiao == Ocasiao::Violencia && livre(&p) && sentidos::audicao(d, flagrante.gravidade / 45.0, colisao.tapada(t.translation.xz(), flagrante.em)) > 0.3 {
+                // Quem só ouviu vira para o som.
+                agendar(&mut p, &reacoes, Ocasiao::Gritaria, agora, flagrante.em, Some((0.7, 1)));
             }
             let de_ronda = p.tipo == Tipo::Guarda && p.base == Estado::Andando && matches!(p.estado, Estado::Andando | Estado::Atendendo);
             if de_ronda && d < 45.0 && guarda.is_none_or(|(perto, _)| d < perto) {
                 guarda = Some((d, entidade));
             }
         }
-        vida.calor = (vida.calor + flagrante.gravidade * testemunhas_pesam(testemunhas)).min(100.0);
+        // Nada chega à polícia no instante do ato: leva uns segundos, e só o que alguém viu.
+        if testemunhas > 0 {
+            denuncias.pendentes.push((agora + DENUNCIA, flagrante.em, flagrante.gravidade, testemunhas));
+        }
         // Coisa séria com gente olhando: o guarda mais perto vem tirar satisfação.
         if let Some((_, mut p, _)) = guarda.filter(|_| testemunhas > 0 && flagrante.gravidade >= 8.0).and_then(|(_, e)| gente.get_mut(e).ok()) {
+            p.pendente = None;
             p.estado = Estado::Advertindo;
         }
     }
+    // Alguém gritou pelo guarda: o mais próximo de ronda atende.
+    if let Some(onde) = chamam_o_guarda {
+        let perto = gente
+            .iter()
+            .filter(|(_, p, t)| p.tipo == Tipo::Guarda && !p.recolhido && p.base == Estado::Andando && matches!(p.estado, Estado::Andando | Estado::Atendendo) && t.translation.xz().distance(onde) < 45.0)
+            .min_by(|a, b| a.2.translation.xz().distance(onde).total_cmp(&b.2.translation.xz().distance(onde)))
+            .map(|(e, ..)| e);
+        if let Some((_, mut p, _)) = perto.and_then(|e| gente.get_mut(e).ok()) {
+            p.estado = Estado::Advertindo;
+        }
+    }
+    // A queixa chega. Quem já sumiu dali leva a fama pela metade.
+    denuncias.pendentes.retain(|&(quando, em, gravidade, testemunhas)| {
+        if agora < quando {
+            return true;
+        }
+        let sumiu = if aqui.distance(em) > 30.0 { 0.6 } else { 1.0 };
+        vida.calor = (vida.calor + gravidade * sentidos::testemunhas_pesam(testemunhas) * sumiu).min(100.0);
+        false
+    });
     // Coche na rua: quem está nos seis metros à frente do cavalo corre para a beira.
     for coche in alas.read() {
         for (_, mut p, t) in &mut gente {
@@ -772,26 +990,30 @@ fn alarmar(
     }
     for susto in sustos.read() {
         for (_, mut p, t) in &mut gente {
+            let d2 = t.translation.distance_squared(susto.em);
+            if p.recolhido || d2 > susto.raio * susto.raio {
+                continue;
+            }
+            // A parede abafa: do outro lado dela o susto chega a menos da metade da distância.
+            if d2 > (0.4 * susto.raio).powi(2) && colisao.tapada(t.translation.xz(), susto.em.xz()) {
+                continue;
+            }
             // O feirante não larga a banca, mas olha: são três segundos sem ninguém vigiando.
-            if p.estado == Estado::Posto && !p.recolhido && t.translation.distance_squared(susto.em) <= susto.raio * susto.raio {
+            if p.estado == Estado::Posto {
                 (p.distraido, p.foco) = (agora + 3.0, susto.em.xz());
             }
-            if p.recolhido || !matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Voltando) || t.translation.distance_squared(susto.em) > susto.raio * susto.raio {
+            if p.pendente.is_some() || !matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Voltando) {
                 continue;
             }
             let frageis = matches!(p.tipo, Tipo::Mulher | Tipo::Senhora | Tipo::Menino | Tipo::Velho);
-            if susto.raio >= 10.0 && frageis {
-                p.reagir(Estado::Fugindo, agora + 3.5, susto.em.xz());
-            } else {
-                p.reagir(Estado::Atendendo, agora + 1.8, susto.em.xz());
-            }
+            let estado = if susto.raio >= 10.0 && frageis { (Estado::Fugindo, 3.5) } else { (Estado::Atendendo, 1.8) };
+            // Ninguém pula no mesmo quadro: cada um leva o seu tempo, e a rua reage em onda.
+            let sorte = p.sorte.entre(0.0, 1.0);
+            let quando = agora + sentidos::atraso(Ocasiao::Gritaria, p.tipo, sorte);
+            let eco = (estado.0 == Estado::Fugindo).then(|| sentidos::eco(1.0, 0)).flatten();
+            p.pendente = Some(Pendente { quando, estado: Some(estado), foco: susto.em.xz(), fala: None, alarde: false, eco });
         }
     }
-}
-
-/// Sem ninguém olhando, nada chega à polícia; com a rua cheia, chega dobrado.
-fn testemunhas_pesam(testemunhas: usize) -> f32 {
-    (0.3 * testemunhas as f32).min(1.5)
 }
 
 /// As rodas conversam, os feirantes apregoam e quem passa resmunga: é o som da rua.
