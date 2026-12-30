@@ -87,3 +87,4 @@ Medido nos PNG finais:
 - `casca/`: `bark_brown_02` (https://polyhaven.com/a/bark_brown_02), Poly Haven, CC0 1.0. Casca de árvore, 1024×1024, mesmos três mapas. Baixada em 24/12/2026 dos arquivos de 1k em JPEG e regravada em PNG.
 - `folhas.png`: pintada por `ferramentas/texturas/folhas.py`. Quatro ramos num atlas 2×2 com transparência: dois de folha larga, um de bétula, um de abeto.
 - `tabuletas.png`: pintada por `ferramentas/texturas/tabuletas.py` com a fonte Noto Serif (OFL). Oito tabuletas de loja em russo de 1865.
+- `concreto/`: gerada por `ferramentas/texturas/concreto.py`, sem material de terceiros. Concreto gasto com fissuras finas, manchas de umidade e musgo leve na beira delas. Cor natural, 2,0 × 2,0 m, 1024×1024, mesmos três mapas. A cor não leva luz nem sombra: relevo e oclusão ficam só no normal e no orm.
