@@ -37,6 +37,8 @@ pub struct Opcoes {
     pub correr_alterna: bool,
     /// A lista do que vai nos bolsos fica escrita no canto.
     pub bolsos: bool,
+    /// Um losango pequeno sobre o destino, com a distância em passos.
+    pub marcador: bool,
 }
 
 impl Default for Opcoes {
@@ -58,6 +60,7 @@ impl Default for Opcoes {
             consciencia_reduzida: false,
             correr_alterna: false,
             bolsos: false,
+            marcador: true,
         }
     }
 }
@@ -78,7 +81,7 @@ fn liga(v: bool) -> String {
 }
 
 impl Opcoes {
-    pub const LINHAS: [Linha; 16] = [
+    pub const LINHAS: [Linha; 17] = [
         Linha { nome: "Volume geral", valor: |o| pct(o.volume), mudar: |o, d| o.volume += 0.1 * d },
         Linha { nome: "Música", valor: |o| pct(o.musica), mudar: |o, d| o.musica += 0.1 * d },
         Linha { nome: "Vozes", valor: |o| pct(o.vozes), mudar: |o, d| o.vozes += 0.1 * d },
@@ -95,6 +98,7 @@ impl Opcoes {
         Linha { nome: "Efeitos da consciência reduzidos", valor: |o| liga(o.consciencia_reduzida), mudar: |o, _| o.consciencia_reduzida = !o.consciencia_reduzida },
         Linha { nome: "Correr com um toque", valor: |o| liga(o.correr_alterna), mudar: |o, _| o.correr_alterna = !o.correr_alterna },
         Linha { nome: "Bolsos sempre escritos", valor: |o| liga(o.bolsos), mudar: |o, _| o.bolsos = !o.bolsos },
+        Linha { nome: "Marcador sobre o destino", valor: |o| liga(o.marcador), mudar: |o, _| o.marcador = !o.marcador },
     ];
 
     /// Traz cada valor de volta para a sua faixa.

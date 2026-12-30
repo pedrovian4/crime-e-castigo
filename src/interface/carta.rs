@@ -147,7 +147,8 @@ fn folhear(
     mut marcas: Query<(&Marca, &mut Node, Option<&mut Text>), Without<Folha>>,
     mut sons: MessageWriter<Som>,
 ) {
-    if intencao.mapa {
+    // Um toque abre o mapa grande; segurar ergue o bilhete (em `bilhete.rs`).
+    if intencao.soltou(Acao::Mapa).is_some_and(|durou| durou < crate::interface::bilhete::TOQUE) {
         carta.aberta = !carta.aberta;
         folha.display = if carta.aberta { Display::Flex } else { Display::None };
         sons.write(Som::aqui("papel", 0.7));

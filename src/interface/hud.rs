@@ -1,13 +1,11 @@
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
-    light::NotShadowCaster,
     prelude::*,
 };
 
 use crate::{
     diario::Nota,
     jogo::eu::Item,
-    interface::carta::Carta,
     jogo::conversa::Conversa,
     config::Config,
     interface::entrada::{Acao, Intencao},
@@ -33,10 +31,6 @@ enum Painel {
     Menu,
 }
 
-/// Facho de luz sobre o destino, visível por cima dos telhados.
-#[derive(Component)]
-struct Facho;
-
 #[derive(Component)]
 struct Cortina;
 
@@ -53,7 +47,7 @@ const PANO: (f32, f32) = (3.2, 1.6);
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, montar)
-        .add_systems(Update, (atualizar, apontar).after(MoverJogador).after(Fase::Bichos))
+        .add_systems(Update, atualizar.after(MoverJogador).after(Fase::Bichos))
         .add_systems(Update, abrir.run_if(any_with_component::<Abertura>))
         .add_systems(Update, |conversa: Res<Conversa>, historia: Res<Historia>, mut quadro: Single<&mut Node, With<Quadro>>| {
             let mostrar = if conversa.aberta() || historia.escolhendo() { Display::Flex } else { Display::None };
@@ -89,8 +83,6 @@ fn montar(
     mut commands: Commands,
     config: Res<Config>,
     recursos: Res<AssetServer>,
-    mut malhas: ResMut<Assets<Mesh>>,
-    mut materiais: ResMut<Assets<StandardMaterial>>,
 ) {
     let fonte: Handle<Font> = recursos.load("fontes/NotoSerif-Regular.ttf");
     if !config.automatico() {
@@ -176,26 +168,6 @@ fn montar(
         GlobalZIndex(8),
         children![texto(Painel::Fim, 30.0, Justify::Center, papel)],
     ));
-
-    commands.spawn((
-        Facho,
-        Mesh3d(malhas.add(Cylinder::new(0.35, 70.0))),
-        MeshMaterial3d(materiais.add(StandardMaterial { base_color: Color::linear_rgb(6.0, 4.4, 1.6), unlit: true, fog_enabled: false, ..default() })),
-        NotShadowCaster,
-        Visibility::Hidden,
-    ));
-}
-
-fn apontar(historia: Res<Historia>, carta: Res<Carta>, mapa: Res<Mapa>, facho: Single<(&mut Transform, &mut Visibility), With<Facho>>) {
-    let (mut transform, mut visivel) = facho.into_inner();
-    // A missão manda; sem missão, vale o destino marcado no mapa.
-    match historia.destino.or(carta.destino.map(|d| mapa.lugares[d].vista)) {
-        Some(p) => {
-            transform.translation = Vec3::new(p.x, 38.0, p.y);
-            *visivel = Visibility::Inherited;
-        }
-        None => *visivel = Visibility::Hidden,
-    }
 }
 
 fn atualizar(

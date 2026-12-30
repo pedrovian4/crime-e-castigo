@@ -295,6 +295,8 @@ pub struct Maos {
     pub cair: Vec<Item>,
     /// Segundos que faltam da pausa de contato.
     pausa: f32,
+    /// De 0 a 1, o quanto a mão esquerda ergue o bilhete do caminho.
+    pub bilhete: f32,
 }
 
 /// O que os botões pedem com o casaco aberto.
@@ -713,6 +715,12 @@ fn viver(
             vira[1] = (direto.rumo(-0.2, 0.5, 0.8), direto.rumo(-0.3, -0.8, 0.3));
             fecho = 0.25;
         }
+    } else if maos.bilhete > 0.02 {
+        // A esquerda ergue o bilhete à altura do peito, virado para os olhos.
+        let solta = esqueleto.punho(&pose, 0);
+        alvo[0] = Some(solta.lerp(olhar.ponto(-0.17, -0.19, 0.33), amaciar(maos.bilhete)) + tremor);
+        vira[0] = (olhar.rumo(0.3, 0.8, 0.4), olhar.rumo(0.5, 0.2, -0.8));
+        fecho_esquerdo = 0.6;
     } else if !maos.ocupadas(agora) {
         match descanso(parede, a_um_braco, corpo.quieto, livres, parado) {
             Descanso::Soltas => {}
