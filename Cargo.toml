@@ -1,0 +1,33 @@
+[package]
+name = "crime-e-castigo"
+version = "0.1.0"
+edition = "2024"
+description = "Crime e Castigo em jogo: mundo aberto em primeira pessoa na São Petersburgo de 1865"
+license = "MIT"
+repository = "https://github.com/pedrovian4/crime-e-castigo"
+publish = false
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "jpeg"] }
+earcut = "0.4"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+
+[features]
+# Linka o Bevy dinamicamente: recompila bem mais rápido. Só para desenvolvimento.
+dev = ["bevy/dynamic_linking"]
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+# Versão para distribuir: mais lenta de compilar. Uso: cargo build --profile distribuicao
+[profile.distribuicao]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = true

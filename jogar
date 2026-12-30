@@ -1,0 +1,15 @@
+#!/bin/sh
+# Compila (se preciso) e abre o jogo. Opções: ./jogar --ajuda
+#
+# Em notebook, o perfil de energia "equilibrado" segura o processador e o jogo
+# roda na metade da velocidade. Se o sistema tiver o powerprofilesctl, o jogo
+# pede o perfil de desempenho só enquanto está aberto; ao fechar, volta ao que
+# era. Para não pedir: EC_ECONOMIA=1 ./jogar
+cd "$(dirname "$0")" || exit 1
+cargo build --release || exit 1
+if [ -z "$EC_ECONOMIA" ] && command -v powerprofilesctl >/dev/null 2>&1 \
+    && powerprofilesctl list 2>/dev/null | grep -q 'performance:'; then
+    exec powerprofilesctl launch -p performance -r "Crime e Castigo" -- \
+        cargo run --release --quiet -- "$@"
+fi
+exec cargo run --release --quiet -- "$@"

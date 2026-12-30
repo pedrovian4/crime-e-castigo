@@ -1,0 +1,1176 @@
+// Eventos do jogo, na ordem do livro. Os textos são adaptações próprias, não a tradução publicada.
+// Os lugares são os ids de assets/mapa/lugares.ron; o elenco, os nomes de src/povo/elenco.rs.
+//
+// Cada evento acontece uma vez. Acontece quando o gatilho (`quando`) vale e:
+//   requer: tudo isto já aconteceu          algum: ao menos um destes já aconteceu
+//   impede: nada disto aconteceu            se: condições que duram (Hora, Dia, Sorte,
+//                                               ConscienciaAbaixo/Acima, CalorAcima/Abaixo)
+// Os fatos ("penhorou", "dormiu"...) vêm das ações do jogador no mundo ou da resposta a uma
+// Escolha, e valem só no instante: o evento que espera o fato é a marca que fica. `Lido(x)`
+// espera as legendas de x saírem da tela. `avulso` marca história à margem, que `--capitulo`
+// não dá por acontecida. A ordem do arquivo é a ordem em que `--capitulo ID` conta o passado.
+[
+    // ───────────────────────── 1. O ensaio ─────────────────────────
+    (
+        id: "saida",
+        quando: Inicio,
+        acoes: [
+            Destino("velha"),
+            Objetivo("O ensaio: vá até a casa da velha, à beira do canal"),
+            Pensar("Passei pela porta da senhoria e ela não me viu. Que calor. Cal, poeira, tijolo... falta ar nesta cidade."),
+        ],
+    ),
+    (
+        id: "aquilo",
+        quando: Passos(90),
+        acoes: [Pensar("Quero me meter numa coisa daquelas e tenho medo de uma bobagem dessas.")],
+    ),
+    (
+        id: "contagem",
+        quando: Passos(300),
+        acoes: [Pensar("Setecentos e trinta passos. Contei uma vez, quando ainda era só devaneio.")],
+    ),
+    (
+        id: "chapeu",
+        quando: Passos(480),
+        requer: ["contagem"],
+        acoes: [
+            Pensar("Um bêbado gritou do alto de uma carroça: \"Ei, chapeleiro alemão!\""),
+            Pensar("O chapéu. Chama atenção demais. É uma ninharia dessas que põe tudo a perder."),
+        ],
+    ),
+    (
+        id: "chegada",
+        quando: Area(em: "velha", raio: 14.0),
+        acoes: [
+            Objetivo("Toque a campainha da velha"),
+            Pensar("É aqui. Quarto andar. Isto é só um ensaio."),
+        ],
+    ),
+    (
+        id: "campainha",
+        quando: Interagir(em: "velha", raio: 9.0, dica: "Tocar a campainha"),
+        requer: ["chegada"],
+        acoes: [
+            Som("sineta"),
+            Pensar("Um tinido fraco, como se o sino fosse de lata."),
+        ],
+    ),
+    (
+        id: "fresta",
+        quando: Depois(evento: "campainha", segundos: 5.0),
+        acoes: [
+            Som("porta"),
+            Elenco(quem: "aliona", em: "velha"),
+            Objetivo("Penhore o relógio do pai"),
+            Pensar("A porta abriu só uma fresta. No escuro, dois olhos pequenos e desconfiados."),
+        ],
+    ),
+    (
+        id: "penhor",
+        quando: Fato("penhorou"),
+        requer: ["fresta"],
+        acoes: [
+            Consciencia(-4.0),
+            Sair("aliona"),
+            Pensar("Ela guarda as chaves no bolso direito. Todas num molho só. Reparei em tudo."),
+            Pensar("Meu Deus, que nojo. Será possível que eu... Não. Preciso beber alguma coisa."),
+            Destino("taberna"),
+            Objetivo("O fedor da cidade: procure uma taberna"),
+        ],
+    ),
+    (
+        id: "relogio",
+        quando: Fato("resgatou"),
+        requer: ["penhor"],
+        avulso: true,
+        acoes: [
+            Consciencia(4.0),
+            Pensar("O relógio do meu pai, outra vez no bolso. Prata gasta, um globo gravado na tampa. Por um minuto fui de novo o filho dele."),
+        ],
+    ),
+
+    // ───────────────────── 2. O fedor da cidade ─────────────────────
+    (
+        id: "taberna",
+        quando: Area(em: "taberna", raio: 12.0),
+        requer: ["penhor"],
+        acoes: [
+            Elenco(quem: "marmieladov", em: "taberna"),
+            Objetivo("Sente-se à mesa do funcionário bêbado"),
+            Pensar("Nunca entrei numa taberna. Desço da calçada para o porão. Pepino azedo, peixe, álcool."),
+        ],
+    ),
+    (
+        id: "marmieladov",
+        quando: Interagir(em: "taberna", raio: 9.0, dica: "Sentar-se à mesa do funcionário"),
+        requer: ["taberna"],
+        acoes: [
+            Dizer("Marmieládov", "Permita, meu caro senhor, uma conversa decente. Marmieládov, conselheiro titular."),
+            Dizer("Marmieládov", "Pobreza não é defeito. Mas a miséria, senhor, a miséria é defeito. Da miséria enxotam a gente a vassouradas."),
+            Dizer("Marmieládov", "Bebi as meias da minha mulher. A minha filha, Sônia, vive de bilhete amarelo. Foi ela que me deu os últimos trinta copeques."),
+            Dizer("Marmieládov", "O senhor entende o que é não ter mais para onde ir? Todo homem precisa de um lugar para onde ir."),
+            Consciencia(-2.0),
+            Destino("stoliarny"),
+            Objetivo("Volte ao cubículo e durma"),
+        ],
+    ),
+
+    // ───────────────────── 3. A carta da mãe ─────────────────────
+    (
+        id: "manha",
+        quando: Fato("dormiu"),
+        requer: ["marmieladov"],
+        acoes: [
+            Sair("marmieladov"),
+            Elenco(quem: "nastacia", em: "stoliarny"),
+            Objetivo("Leia a carta que Nastácia trouxe"),
+            Dizer("Nastácia", "Dorme o dia inteiro! Chegou carta para você."),
+            Pensar("A letra da minha mãe."),
+        ],
+    ),
+    (
+        id: "carta",
+        quando: Interagir(em: "stoliarny", raio: 9.0, dica: "Ler a carta da mãe"),
+        requer: ["manha"],
+        acoes: [
+            Som("papel"),
+            Sair("nastacia"),
+            Pensar("\"Meu querido Ródia, há dois meses não conversamos por carta, e isso me tira o sono.\""),
+            Pensar("\"Dúnia vai se casar. Piotr Pietróvitch Lújin é homem de posses, quarenta e cinco anos, e prefere moça pobre, que deva tudo ao marido.\""),
+            Pensar("\"Ela faz isso por você, Ródia. Com ele, você poderá terminar a universidade.\""),
+            Pensar("Não. Enquanto eu viver, esse casamento não acontece. Mas com que direito eu proíbo? O que eu tenho para dar em troca?"),
+            Consciencia(-6.0),
+            Destino("taberna"),
+            Objetivo("O plano: saia deste quarto. Uma taberna, qualquer barulho serve."),
+        ],
+    ),
+    (
+        id: "livre",
+        quando: Depois(evento: "carta", segundos: 40.0),
+        acoes: [Pensar("No mapa marco um destino, e um cocheiro de praça me leva. Se eu puder pagar.")],
+    ),
+
+    // ───────────────────────── 4. O plano ─────────────────────────
+    (
+        id: "estudante",
+        quando: Area(em: "taberna", raio: 12.0),
+        requer: ["carta"],
+        acoes: [
+            Elenco(quem: "lizavieta", em: "siennaia"),
+            Pensar("Na mesa ao lado, um estudante e um oficial acabavam uma partida de bilhar. Falavam dela."),
+            Dizer("O estudante", "Aliona Ivánovna, a do penhor. Empresta um quarto do que a coisa vale e cobra sete por cento ao mês. Atrasou um dia, adeus objeto."),
+            Dizer("O estudante", "E bate na irmã, a Lizavieta, que trabalha para ela dia e noite. O dinheiro todo já está deixado a um mosteiro, por missas eternas."),
+            Dizer("O estudante", "Mate essa velha, pegue o dinheiro e sirva com ele a muita gente. Uma morte, cem vidas em troca. É aritmética!"),
+            Dizer("O oficial", "Você fala, fala. Mas me diga uma coisa: mataria a velha você mesmo?"),
+            Dizer("O estudante", "Claro que não. Falo pela justiça. Não se trata de mim."),
+            Pensar("Era a minha ideia, palavra por palavra, na boca de um estranho. Por que justo hoje? Por que justo aqui?"),
+            Consciencia(-3.0),
+            Destino("siennaia"),
+            Objetivo("O plano: atravesse a Praça Siénnaia"),
+        ],
+    ),
+    (
+        id: "feira",
+        quando: Area(em: "siennaia", raio: 18.0),
+        requer: ["estudante"],
+        acoes: [
+            Pensar("Num canto da praça, um casal de vendedores conversava com Lizavieta. Alta, desajeitada, mansa. Parei sem querer."),
+            Dizer("O vendedor", "Decida a senhora mesma, Lizavieta Ivánovna. Venha amanhã, lá pelas sete. Eles também vêm."),
+            Dizer("Lizavieta", "Amanhã?"),
+            Dizer("O vendedor", "Às sete. E não precisa pedir licença à sua irmã."),
+            Dizer("Lizavieta", "Está bem. Eu venho."),
+            Pensar("Amanhã, às sete em ponto, a velha fica sozinha em casa. Eu não fui atrás disso. Vieram me dizer."),
+            Pensar("Subi a rua como um condenado. Não escolho mais nada. Está decidido."),
+            Consciencia(-5.0),
+            Destino("stoliarny"),
+            Objetivo("O plano: volte ao cubículo e durma"),
+        ],
+    ),
+    (
+        id: "vespera",
+        quando: Fato("dormiu"),
+        requer: ["feira"],
+        acoes: [
+            Sair("lizavieta"),
+            Ate(18.0),
+            Pensar("No sonho eu era menino e segurava a mão do meu pai. Uns bêbados matavam uma égua a pauladas. Ninguém fez nada."),
+            Pensar("Dormi o dia seguinte quase inteiro. Lá embaixo alguém gritou as horas: seis, fazia tempo. Pulei do sofá."),
+            Pensar("Costurei um laço por dentro do casaco, debaixo do braço. Embrulhei uma tabuinha como se fosse cigarreira de prata, com muito barbante."),
+            Destino("stoliarny"),
+            Objetivo("O plano: pegue o machado no cubículo do zelador"),
+        ],
+    ),
+    (
+        id: "machado",
+        quando: Interagir(em: "stoliarny", raio: 9.0, dica: "Pegar o machado do zelador"),
+        requer: ["vespera"],
+        acoes: [
+            Som("porta"),
+            Dar("machado"),
+            Pensar("O zelador tinha saído. O machado estava debaixo do banco, entre duas achas de lenha."),
+            Pensar("Onde a razão falha, o diabo ajuda."),
+            Escolha(
+                titulo: "Seis e pouco da tarde. Como chegar à casa da velha?",
+                opcoes: [
+                    ("Já, pelo caminho contado: setecentos e trinta passos", "ir_direto"),
+                    ("Dar a volta pelo Jardim Iussúpov, longe de conhecidos", "ir_volta"),
+                    ("Esperar no patamar até as sete e meia", "ir_tarde"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "ir_direto",
+        quando: Fato("ir_direto"),
+        acoes: [
+            Calor(8.0),
+            Pensar("Fui pelo meio da rua, de chapéu e tudo. Quem me visse haveria de lembrar depois."),
+        ],
+    ),
+    (
+        id: "ir_volta",
+        quando: Fato("ir_volta"),
+        acoes: [
+            Calor(2.0),
+            Consciencia(-3.0),
+            Pensar("Dei a volta pelo jardim. Fui pensando em chafarizes, em como refrescariam a praça. Pensa-se em tudo a caminho do cadafalso."),
+        ],
+    ),
+    (
+        id: "ir_tarde",
+        quando: Fato("ir_tarde"),
+        acoes: [
+            Ate(19.5),
+            Consciencia(-5.0),
+            Pensar("Esperei no patamar, com o machado pesando no laço. Cada minuto parecia olhar para mim."),
+        ],
+    ),
+    (
+        id: "caminho",
+        quando: Inicio,
+        algum: ["ir_direto", "ir_volta", "ir_tarde"],
+        acoes: [
+            Destino("velha"),
+            Objetivo("O crime: vá à casa da velha. Lizavieta saiu às sete."),
+        ],
+    ),
+
+    // ───────────────────────── 5. O crime ─────────────────────────
+    (
+        id: "patio",
+        quando: Area(em: "velha", raio: 14.0),
+        requer: ["caminho"],
+        acoes: [
+            Elenco(quem: "aliona", em: "velha"),
+            Pensar("Uma carroça de feno entrou no pátio bem na minha frente e me escondeu de todos. Subi."),
+            Pensar("No segundo andar, dois pintores trabalhavam num apartamento vazio, de porta aberta. Não olharam."),
+            Objetivo("O crime: toque a campainha"),
+        ],
+    ),
+    (
+        id: "visita",
+        quando: Interagir(em: "velha", raio: 9.0, dica: "Tocar a campainha"),
+        requer: ["patio"],
+        acoes: [
+            Som("sineta"),
+            Pensar("Toquei três vezes. Ela estava atrás da porta, eu ouvia a respiração. A tranca correu."),
+            Dizer("Aliona", "O que o senhor quer? Quem é? Por que está tão pálido?"),
+            Pensar("\"Um penhor. A cigarreira de prata que prometi.\" Ela pegou o embrulho e foi para a janela brigar com o barbante."),
+            Pensar("Tirei o machado do laço. Minhas mãos não tinham força nenhuma."),
+        ],
+    ),
+    (
+        id: "crime",
+        quando: Lido("visita"),
+        acoes: [
+            Som("baque"),
+            Sair("aliona"),
+            Consciencia(-24.0),
+            Calor(20.0),
+            Pensar("Desci o machado quase sem querer, com o lado cego. Depois outra vez. Ela caiu sem um grito."),
+            Escolha(
+                titulo: "As chaves estão no bolso direito dela. O tempo corre.",
+                opcoes: [
+                    ("Pegar a bolsa que ela traz ao pescoço e sair já", "so_a_bolsa"),
+                    ("Abrir a cômoda do quarto com as chaves", "revirar"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "so_a_bolsa",
+        quando: Fato("so_a_bolsa"),
+        acoes: [Pensar("Cortei o cordão. Uma bolsinha de camurça, cheia até a boca, e duas cruzes. Não quis ver mais nada.")],
+    ),
+    (
+        id: "revirar",
+        quando: Fato("revirar"),
+        acoes: [
+            Calor(8.0),
+            Consciencia(-4.0),
+            Pensar("As chaves tilintavam e não entravam. Debaixo da cama, um baú: relógios, pulseiras, brincos embrulhados em jornal. Enchi os bolsos sem escolher."),
+        ],
+    ),
+    (
+        id: "saque",
+        quando: Inicio,
+        algum: ["so_a_bolsa", "revirar"],
+        acoes: [Pensar("Sangue nas mãos, no cabo, na barra da calça. Lavei o machado no balde da cozinha, com um resto de sabão.")],
+    ),
+    // A sorte desta vida: Lizavieta volta mais cedo, ou não volta.
+    (
+        id: "lizavieta",
+        quando: Lido("saque"),
+        se: [Sorte(0.5)],
+        acoes: [
+            Elenco(quem: "lizavieta", em: "velha"),
+            Pensar("Passos na sala. Lizavieta estava parada no meio do cômodo, com uma trouxa nos braços, olhando a irmã no chão."),
+            Pensar("Não gritou. Só ergueu a mão aberta, devagar, como criança com medo. A porta tinha ficado destrancada o tempo todo."),
+        ],
+    ),
+    (
+        id: "lizavieta_cai",
+        quando: Lido("lizavieta"),
+        acoes: [
+            Som("baque"),
+            Sair("lizavieta"),
+            Consciencia(-14.0),
+            Calor(10.0),
+            Pensar("Ela nem levantou os braços para se defender. Isto não estava em conta nenhuma."),
+        ],
+    ),
+    (
+        id: "sem_ela",
+        quando: Lido("saque"),
+        impede: ["lizavieta"],
+        acoes: [Pensar("Ninguém mais no apartamento. E a porta, reparei só agora, tinha ficado destrancada o tempo todo.")],
+    ),
+    (
+        id: "koch",
+        quando: Inicio,
+        requer: ["revirar"],
+        algum: ["sem_ela", "lizavieta_cai"],
+        acoes: [
+            Som("sineta"),
+            Calor(10.0),
+            Pensar("A campainha. Do lado de fora, alguém sacudiu a porta com força."),
+            Dizer("Koch", "Dormem ou morreram? A tranca está passada por dentro, olhe. Tem gente aí! Vou chamar o zelador."),
+            Pensar("Fiquei colado à porta, de machado erguido, sem respirar, até os passos descerem."),
+        ],
+    ),
+    (
+        id: "escada",
+        quando: Inicio,
+        algum: ["sem_ela", "lizavieta_cai"],
+        acoes: [
+            Pensar("No segundo andar, os pintores tinham largado o apartamento aberto. Escondi-me atrás da porta enquanto subiam aos gritos. Depois, a rua."),
+            Destino("esconderijo"),
+            Objetivo("A fuga: esconda tudo debaixo da pedra, no pátio da Avenida Vozniessiénski"),
+        ],
+    ),
+    (
+        id: "pedra",
+        quando: Interagir(em: "esconderijo", raio: 10.0, dica: "Erguer a pedra"),
+        requer: ["escada"],
+        acoes: [
+            Pensar("Um pátio cego, entre muros sem janela. Junto ao muro, uma pedra de construção, grande, meio enterrada."),
+            Escolha(
+                titulo: "O que vai para debaixo da pedra?",
+                opcoes: [
+                    ("Tudo, sem abrir a bolsa", "enterrar"),
+                    ("Tirar o dinheiro e enterrar o resto", "ficar"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "enterrar",
+        quando: Fato("enterrar"),
+        acoes: [
+            Calor(-12.0),
+            Pensar("Pus tudo no buraco e virei a pedra de volta. Nem abri a bolsa. Se foi pelo dinheiro, por que não sei quanto tem ali?"),
+        ],
+    ),
+    (
+        id: "ficar",
+        quando: Fato("ficar"),
+        acoes: [
+            Copeques(2500),
+            Calor(12.0),
+            Consciencia(-6.0),
+            Pensar("Vinte e cinco rublos em notas pequenas no bolso do colete. O resto, debaixo da pedra. Dinheiro de morta gasta igual ao outro."),
+        ],
+    ),
+    (
+        id: "espolio",
+        quando: Inicio,
+        algum: ["enterrar", "ficar"],
+        acoes: [
+            Destino("stoliarny"),
+            Objetivo("A fuga: devolva o machado ao cubículo do zelador"),
+        ],
+    ),
+    (
+        id: "volta",
+        quando: Interagir(em: "stoliarny", raio: 9.0, dica: "Devolver o machado"),
+        requer: ["espolio"],
+        acoes: [
+            Tirar("machado"),
+            Pensar("O zelador ainda não tinha voltado. Deixei o machado debaixo do banco, entre as achas. Ninguém me viu."),
+            Pensar("Subi e caí no sofá, vestido."),
+            Destino(""),
+            Objetivo("Durma, se conseguir"),
+        ],
+    ),
+
+    // ───────────────────────── 6. A intimação ─────────────────────────
+    (
+        id: "intimacao",
+        quando: Fato("dormiu"),
+        requer: ["volta"],
+        acoes: [
+            Elenco(quem: "nastacia", em: "stoliarny"),
+            Elenco(quem: "porokh", em: "delegacia"),
+            Dizer("Nastácia", "Acorda! O zelador trouxe um papel para você. Da polícia."),
+            Pensar("Da polícia. Já? Revirei a roupa atrás de sangue: a barra da calça, o bolso, a meia. Cortei as franjas."),
+            Pensar("Se perguntarem, talvez eu conte tudo. Entro, caio de joelhos e conto."),
+            Consciencia(-3.0),
+            Destino("delegacia"),
+            Objetivo("A intimação: apresente-se na delegacia"),
+        ],
+    ),
+    (
+        id: "delegacia",
+        quando: Interagir(em: "delegacia", raio: 10.0, dica: "Apresentar-se ao tenente Pórokh"),
+        requer: ["intimacao"],
+        acoes: [
+            Sair("nastacia"),
+            Pensar("Escada estreita, molhada de água suja. Cheiro de tinta fresca, de dar náusea."),
+            Dizer("Pórokh", "Mandaram vir às nove! Isto são horas? Estudante, pelo visto. Assine aqui."),
+            Pensar("Era só a senhoria: uma promissória de cento e quinze rublos, cobrada na justiça. Quase ri de alívio."),
+            Dizer("Pórokh", "E o caso da velha usurária? A machado, no quarto andar, com a casa cheia de gente. Detiveram dois que bateram à porta. Não foram eles."),
+            Pensar("Levantei para sair. O chão subiu."),
+        ],
+    ),
+    (
+        id: "desmaio",
+        quando: Lido("delegacia"),
+        acoes: [
+            Som("baque"),
+            Passar(0.5),
+            Calor(10.0),
+            Consciencia(-4.0),
+            Pensar("Acordei numa cadeira, com um copo de água amarela na frente. Todos me olhavam."),
+            Dizer("Pórokh", "Está doente há muito tempo? E ontem, saiu de casa? A que horas?"),
+            Pensar("\"Às sete.\" Respondi depressa demais. Ele trocou um olhar com o escrivão e me deixou ir."),
+            Destino("stoliarny"),
+            Objetivo("A febre: volte para casa antes que as pernas faltem"),
+        ],
+    ),
+
+    // ───────────────────────── 7. A febre ─────────────────────────
+    (
+        id: "febre",
+        quando: Area(em: "stoliarny", raio: 12.0),
+        requer: ["desmaio"],
+        acoes: [
+            Passar(72.0),
+            Calor(-10.0),
+            Consciencia(5.0),
+            Copeques(2550),
+            Elenco(quem: "razumikhin", em: "stoliarny"),
+            Elenco(quem: "nastacia", em: "stoliarny"),
+            Pensar("Caí no sofá sem tirar o casaco. Depois, não sei."),
+            Pensar("Gritos na escada: o tenente espancava a senhoria. Não era verdade. Nastácia disse que era o sangue gritando dentro de mim."),
+            Pensar("Gente em volta da cama. Alguém me dava chá na colher. Eu pedia as meias, a franja da calça, e ninguém entendia."),
+            Dizer("Razumíkhin", "Até que enfim, irmão! Três dias sem dizer coisa com coisa. Só falava de umas meias e de uma franja de calça."),
+            Dizer("Razumíkhin", "Chegaram trinta e cinco rublos da sua mãe. Comprei roupa para você: boné, calça, botas. Nove rublos e meio, uma pechincha."),
+            Dizer("Nastácia", "Tome a sopa antes que esfrie. E não me saia desse jeito para a rua."),
+            Pensar("Falaram do crime na minha frente. Prenderam um pintor, Mikolka, com uns brincos da velha. Virei para a parede."),
+            Destino("sadovaia"),
+            Objetivo("A febre: saia para a rua. O ar deste quarto acabou."),
+        ],
+    ),
+    (
+        id: "mulher_da_ponte",
+        quando: Area(em: "ponte_vozniessienski", raio: 12.0),
+        requer: ["febre"],
+        avulso: true,
+        acoes: [
+            Pensar("Na ponte, uma mulher de lenço olhou para mim sem me ver. Passou a perna por cima do parapeito e caiu na água suja."),
+            Pensar("Tiraram-na viva, com um gancho. Não. A água... é feio. Não serve."),
+            Consciencia(-2.0),
+        ],
+    ),
+    (
+        id: "atropelado",
+        quando: Area(em: "sadovaia", raio: 18.0),
+        requer: ["febre"],
+        acoes: [
+            Sair("razumikhin"),
+            Sair("nastacia"),
+            Elenco(quem: "katerina", em: "sadovaia"),
+            Elenco(quem: "sonia", em: "sadovaia"),
+            Pensar("Uma carruagem parada no meio da rua, gente em volta, um guarda de lanterna. Debaixo das rodas, um homem."),
+            Pensar("Reconheci o casaco. Marmieládov, o da taberna."),
+            Objetivo("Ajude a levar o ferido para casa"),
+        ],
+    ),
+    (
+        id: "morte",
+        quando: Interagir(em: "sadovaia", raio: 10.0, dica: "Ajudar a carregar o ferido"),
+        requer: ["atropelado"],
+        acoes: [
+            Pensar("\"Eu conheço! É funcionário aposentado, mora aqui ao lado. Eu pago o médico!\""),
+            Dizer("Katerina", "Conseguiu o que queria! Bebeu tudo, até as minhas meias. E agora, com que eu enterro este homem?"),
+            Pensar("Na porta, de vestido berrante e chapéu de pena, uma moça magra, quase criança. Sônia. Ele a viu e quis pedir perdão."),
+            Pensar("Morreu nos braços dela."),
+            Escolha(
+                titulo: "No bolso, o dinheiro que a mãe mandou.",
+                opcoes: [
+                    ("Dar à viúva tudo o que tenho, para o enterro", "dar_tudo"),
+                    ("Deixar um rublo na mesa e sair", "dar_pouco"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "dar_tudo",
+        quando: Fato("dar_tudo"),
+        acoes: [
+            Copeques(-2000),
+            Consciencia(14.0),
+            Pensar("Vinte rublos na mão dela. Desci a escada sentindo uma coisa nova, larga: vida. Como o condenado que recebe o perdão de repente."),
+        ],
+    ),
+    (
+        id: "dar_pouco",
+        quando: Fato("dar_pouco"),
+        acoes: [
+            Copeques(-100),
+            Consciencia(2.0),
+            Pensar("Deixei um rublo em cima da mesa e saí sem olhar para ninguém."),
+        ],
+    ),
+    (
+        id: "polia",
+        quando: Inicio,
+        algum: ["dar_tudo", "dar_pouco"],
+        acoes: [
+            Elenco(quem: "katerina", em: "cemiterio"),
+            Elenco(quem: "sonia", em: "sonia"),
+            Elenco(quem: "porfiri", em: "delegacia"),
+            Elenco(quem: "pulkheria", em: "vozniessienski"),
+            Elenco(quem: "dunia", em: "vozniessienski"),
+            Elenco(quem: "lujin", em: "vozniessienski"),
+            Pensar("Na escada, a pequena Pólia me alcançou: a irmã Sônia mandava perguntar meu nome e onde eu moro."),
+            Pensar("Razumíkhin tem um parente na polícia, Porfíri Pietróvitch, juiz de instrução. Quem tinha coisa penhorada com a velha deve se apresentar. Eu tinha."),
+            Pensar("Dizem que minha mãe e Dúnia chegaram e estão num quarto de aluguel na Avenida Vozniessiénski."),
+            Destino("delegacia"),
+            Objetivo("Porfíri: apresente-se como cliente da velha, por causa do relógio"),
+        ],
+    ),
+    // À margem: a mãe, Dúnia e Lújin; o enterro.
+    (
+        id: "mae",
+        quando: Interagir(em: "vozniessienski", raio: 10.0, dica: "Subir ao quarto da mãe e de Dúnia"),
+        requer: ["polia"],
+        avulso: true,
+        acoes: [
+            Dizer("Pulkhéria", "Ródia! Três anos... Como você está magro, meu filho. Está doente?"),
+            Dizer("Lújin", "Vim prevenir as senhoras. O irmão foi visto dando a uma moça de conduta notória o dinheiro que a mãe juntou com sacrifício."),
+            Dizer("Dúnia", "Irmão, eu não me vendo a ninguém. Se este homem não prestar, eu mesma o ponho para fora."),
+            Escolha(
+                titulo: "Lújin ajeita as luvas lilás e espera que você saia.",
+                opcoes: [
+                    ("Ficar e dizer na cara dele o que ele é", "enfrentou_lujin"),
+                    ("Beijar a mãe e sair em silêncio", "deixou_lujin"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "enfrentou_lujin",
+        quando: Fato("enfrentou_lujin"),
+        avulso: true,
+        acoes: [
+            Sair("lujin"),
+            Consciencia(8.0),
+            Pensar("\"O senhor quer uma mulher pobre para mandar nela. Dei o dinheiro a uma viúva, para um enterro. Aquela moça vale mais que o seu dedo mínimo.\""),
+            Dizer("Dúnia", "Piotr Pietróvitch, saia. E não volte."),
+            Pensar("Abracei as duas e senti que não podia ficar. Entre mim e elas há agora uma coisa que não se atravessa."),
+        ],
+    ),
+    (
+        id: "deixou_lujin",
+        quando: Fato("deixou_lujin"),
+        avulso: true,
+        acoes: [
+            Consciencia(-4.0),
+            Pensar("Saí. Na escada ainda ouvi a voz dele, macia, explicando à minha mãe o que eu sou."),
+        ],
+    ),
+    (
+        id: "enterro",
+        quando: Interagir(em: "cemiterio", raio: 16.0, dica: "Acompanhar o enterro de Marmieládov"),
+        requer: ["polia"],
+        avulso: true,
+        acoes: [
+            Dizer("Katerina", "Enterrei-o como gente, com padre e com canto. Meu pai era coronel, o senhor sabia? Quase governador."),
+            Dizer("Katerina", "As crianças vão dançar na rua, e eu toco a frigideira. Que todos vejam a que chegaram os filhos de um funcionário!"),
+            Pensar("Tossia sangue no lenço e ainda arrumava o xale da menor. Ninguém naquela cova deve nada a ninguém."),
+            Consciencia(5.0),
+        ],
+    ),
+
+    // ─────────────────── 8. As entrevistas de Porfíri ───────────────────
+    (
+        id: "porfiri_1",
+        quando: Interagir(em: "delegacia", raio: 10.0, dica: "Falar com Porfíri Pietróvitch"),
+        requer: ["polia"],
+        acoes: [
+            Dizer("Porfíri", "Ah, o senhor! Eu o esperava. Todos os clientes da velha já vieram, só faltava o senhor. O seu relógio está anotado, fique tranquilo."),
+            Dizer("Porfíri", "Li o seu artigo, sabe? \"Sobre o crime\". Há os homens ordinários e os extraordinários, e estes podem passar por cima de certos obstáculos. É isso?"),
+            Escolha(
+                titulo: "Ele pisca um olho, como quem ri. O que responder?",
+                opcoes: [
+                    ("Defender a ideia: quem traz uma palavra nova tem esse direito", "p1_defender"),
+                    ("Desconversar: exercício de estudante, coisa velha", "p1_desconversar"),
+                    ("Perguntar se isto é um interrogatório", "p1_enfrentar"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "p1_defender",
+        quando: Fato("p1_defender"),
+        acoes: [
+            Calor(10.0),
+            Consciencia(-4.0),
+            Pensar("\"Não digo que devam. Digo que têm o direito, por dentro, se a ideia exigir.\" Falei demais. Ele ouvia encantado."),
+            Dizer("Porfíri", "E quem escreveu isso não se achava, nem um pouquinho, um homem extraordinário? Hein?"),
+        ],
+    ),
+    (
+        id: "p1_desconversar",
+        quando: Fato("p1_desconversar"),
+        acoes: [
+            Calor(3.0),
+            Consciencia(-2.0),
+            Pensar("\"Bobagem de dois anos atrás. Nem sabia que tinham publicado.\""),
+            Dizer("Porfíri", "Modesto! Pois eu gostei. Gostei muito."),
+        ],
+    ),
+    (
+        id: "p1_enfrentar",
+        quando: Fato("p1_enfrentar"),
+        acoes: [
+            Calor(6.0),
+            Consciencia(2.0),
+            Pensar("\"Se quer me interrogar, faça na forma da lei.\""),
+            Dizer("Porfíri", "Que é isso, quanta formalidade! Conversa de amigos. O senhor fuma?"),
+        ],
+    ),
+    (
+        id: "armadilha",
+        quando: Inicio,
+        algum: ["p1_defender", "p1_desconversar", "p1_enfrentar"],
+        acoes: [
+            Dizer("Porfíri", "Uma coisinha só. Quando subiu à casa dela, lá pelas sete, viu dois pintores num apartamento aberto do segundo andar?"),
+            Pensar("Armadilha. Os pintores estavam lá no dia do crime, não quando levei o relógio. \"Não vi pintor nenhum. Não reparei.\""),
+            Destino("stoliarny"),
+            Objetivo("Porfíri: volte para casa. Ele sabe? Não sabe?"),
+        ],
+    ),
+    (
+        id: "homem",
+        quando: Area(em: "stoliarny", raio: 12.0),
+        requer: ["armadilha"],
+        acoes: [
+            Consciencia(-6.0),
+            Calor(5.0),
+            Pensar("No portão, um homem de roupão me esperava. Olhou de baixo para cima e disse baixo, bem claro: \"Assassino.\""),
+            Pensar("Depois foi embora, sem pressa. Eu não aguento isto sozinho."),
+            Destino("sonia"),
+            Objetivo("Sônia: procure a casa do alfaiate Kapernaúmov, à beira do canal"),
+        ],
+    ),
+
+    // ─────────────────── 9. Sônia e o Evangelho ───────────────────
+    (
+        id: "lazaro",
+        quando: Interagir(em: "sonia", raio: 10.0, dica: "Bater à porta de Sônia"),
+        requer: ["homem"],
+        acoes: [
+            Pensar("Um quarto comprido e torto, quase sem móveis. Na cômoda, um Novo Testamento de capa gasta."),
+            Dizer("Sônia", "Foi Lizavieta que me trouxe. Nós líamos juntas."),
+            Pensar("\"Leia para mim. A parte de Lázaro.\""),
+            Dizer("Sônia", "\"Eu sou a ressurreição e a vida. Quem crê em mim, ainda que esteja morto, viverá.\""),
+            Dizer("Sônia", "\"E o que estivera morto saiu.\""),
+            Pensar("O toco de vela mal alumiava, naquele quarto de miséria, o assassino e a moça de bilhete amarelo, juntos sobre o livro."),
+        ],
+    ),
+    (
+        id: "promessa_liz",
+        quando: Lido("lazaro"),
+        requer: ["lizavieta_cai"],
+        acoes: [
+            Dizer("Sônia", "Lizavieta era justa. Há de ver Deus."),
+            Pensar("\"Amanhã eu venho dizer a você quem matou Lizavieta.\""),
+        ],
+    ),
+    (
+        id: "promessa_velha",
+        quando: Lido("lazaro"),
+        impede: ["lizavieta"],
+        acoes: [
+            Dizer("Sônia", "Ela chora a irmã e reza por quem fez aquilo. Lizavieta é assim."),
+            Pensar("\"Amanhã eu venho dizer a você quem matou a velha.\""),
+        ],
+    ),
+    (
+        id: "promessa",
+        quando: Inicio,
+        algum: ["promessa_liz", "promessa_velha"],
+        acoes: [
+            Consciencia(8.0),
+            Destino("stoliarny"),
+            Objetivo("Durma. Amanhã Porfíri espera na delegacia."),
+        ],
+    ),
+    (
+        id: "chamado",
+        quando: Fato("dormiu"),
+        requer: ["promessa"],
+        acoes: [
+            Pensar("Sonhei que batia na velha com o machado, e ela, sentada, ria baixinho, sacudindo-se toda de tanto rir."),
+            Destino("delegacia"),
+            Objetivo("Porfíri: a segunda conversa, na delegacia"),
+        ],
+    ),
+    (
+        id: "porfiri_2",
+        quando: Interagir(em: "delegacia", raio: 10.0, dica: "Entrar no gabinete de Porfíri"),
+        requer: ["chamado"],
+        acoes: [
+            Dizer("Porfíri", "Sente-se, sente-se. Eu não prendo ninguém cedo demais. Deixo o homem solto, e ele mesmo fica rodando em volta de mim, feito mariposa em volta da vela."),
+            Dizer("Porfíri", "Ele não foge. Para onde? É pela psicologia que ele não me foge."),
+            Escolha(
+                titulo: "Ele anda pela sala, rindo, sem tirar os olhos de você.",
+                opcoes: [
+                    ("Explodir: \"Prenda-me ou me deixe em paz!\"", "p2_explodir"),
+                    ("Calar e esperar que ele se canse", "p2_calar"),
+                    ("Rir junto, como se fosse piada", "p2_rir"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "p2_explodir",
+        quando: Fato("p2_explodir"),
+        acoes: [
+            Calor(14.0),
+            Consciencia(-3.0),
+            Pensar("Bati na mesa. \"Não admito! Se tem provas, prenda. Não brinque comigo!\""),
+            Dizer("Porfíri", "Fale baixo, vão ouvir! Tenho uma surpresinha atrás daquela porta. Quer ver?"),
+        ],
+    ),
+    (
+        id: "p2_calar",
+        quando: Fato("p2_calar"),
+        acoes: [
+            Calor(4.0),
+            Consciencia(-6.0),
+            Pensar("Calei. Os lábios tremiam, e eu sabia que ele via."),
+            Dizer("Porfíri", "Nervos, nervos. Pois atrás daquela porta eu tenho uma surpresinha para o senhor."),
+        ],
+    ),
+    (
+        id: "p2_rir",
+        quando: Fato("p2_rir"),
+        acoes: [
+            Calor(8.0),
+            Consciencia(-2.0),
+            Pensar("Ri. Ri tanto que precisei segurar na cadeira, e o riso não parava quando eu mandava."),
+            Dizer("Porfíri", "Isso, ria! Faz bem à bílis. E atrás daquela porta, olhe, tenho uma surpresinha."),
+        ],
+    ),
+    (
+        id: "mikolka",
+        quando: Inicio,
+        algum: ["p2_explodir", "p2_calar", "p2_rir"],
+        acoes: [
+            Som("porta"),
+            Elenco(quem: "mikolka", em: "delegacia"),
+            Calor(-25.0),
+            Pensar("A porta se abriu de arranco. Um rapaz muito pálido entrou empurrando os guardas e caiu de joelhos."),
+            Dizer("Mikolka", "Sou culpado! O pecado é meu! Fui eu que matei."),
+            Pensar("O pintor. Porfíri ficou olhando para ele de boca aberta. A surpresinha dele não era essa."),
+            Dizer("Porfíri", "Por esta eu não esperava. O senhor também não, pelo visto. Vá. Ainda nos veremos."),
+            Destino("sonia"),
+            Objetivo("Sônia: você prometeu dizer quem foi"),
+        ],
+    ),
+    (
+        id: "contar",
+        quando: Interagir(em: "sonia", raio: 10.0, dica: "Falar com Sônia"),
+        requer: ["mikolka"],
+        acoes: [
+            Sair("mikolka"),
+            Dizer("Sônia", "O senhor veio. Esperei o dia inteiro."),
+            Pensar("Vim dizer, e a língua não se mexe. Este minuto é igual ao outro, atrás da velha, com o machado já fora do laço."),
+            Escolha(
+                titulo: "Ela espera, com as mãos no colo.",
+                opcoes: [
+                    ("Contar: \"Olhe bem para mim. Adivinhou?\"", "contou"),
+                    ("Calar e ir embora", "calou"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "contou",
+        quando: Fato("contou"),
+        acoes: [
+            Consciencia(12.0),
+            Pensar("Ela olhou. Recuou até a parede com a mão erguida, como criança com medo. Depois se atirou e me abraçou."),
+            Dizer("Sônia", "O que o senhor fez consigo mesmo! Não há ninguém mais infeliz no mundo inteiro."),
+            Pensar("\"Eu queria saber se sou um piolho como todos ou um homem. Fui lá só para isso. E não matei a velha: matei a mim.\""),
+            Dizer("Sônia", "Vá agora à encruzilhada. Ajoelhe, beije a terra que o senhor sujou e diga em voz alta: eu matei. Então Deus lhe manda a vida outra vez."),
+            Dizer("Sônia", "Eu vou atrás do senhor para onde for. Tome a minha cruz de cipreste."),
+            Pensar("\"Ainda não, Sônia. Depois eu venho buscar.\" Do outro lado da parede, no quarto vazio, uma cadeira rangeu."),
+        ],
+    ),
+    (
+        id: "calou",
+        quando: Fato("calou"),
+        acoes: [
+            Consciencia(-10.0),
+            Pensar("\"Não é nada. Um dia eu conto.\" Desci a escada como quem foge de um incêndio."),
+        ],
+    ),
+    (
+        id: "ouvido",
+        quando: Inicio,
+        algum: ["contou", "calou"],
+        acoes: [
+            Elenco(quem: "porfiri", em: "stoliarny"),
+            Destino("stoliarny"),
+            Objetivo("Porfíri: ele veio até você. Espera no seu cubículo."),
+        ],
+    ),
+    (
+        id: "porfiri_3",
+        quando: Interagir(em: "stoliarny", raio: 10.0, dica: "Receber Porfíri"),
+        requer: ["ouvido"],
+        acoes: [
+            Dizer("Porfíri", "Vim me explicar. Atormentei o senhor, fui injusto. Mikolka não é o homem: é de seita, quer sofrer, pegou a culpa para sofrer."),
+            Dizer("Porfíri", "Isto é caso de livro, de teoria. Matou-se por uma ideia, e a pessoa ainda se julga honesta. Não foi Mikolka."),
+            Pensar("\"Então... quem matou?\""),
+            Dizer("Porfíri", "Como, quem? O senhor matou, Rodion Románitch. Foi o senhor."),
+            Dizer("Porfíri", "Prova, ainda não tenho. Dou-lhe dois dias. Apresente-se por conta própria e eu arranjo a redução da pena, dou a minha palavra. O senhor precisa de ar. De ar!"),
+            Escolha(
+                titulo: "Ele pega o chapéu e espera à porta.",
+                opcoes: [
+                    ("Negar: \"Não fui eu.\"", "p3_negar"),
+                    ("Não dizer nada", "p3_silencio"),
+                    ("Perguntar o que se ganha confessando", "p3_perguntar"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "p3_negar",
+        quando: Fato("p3_negar"),
+        acoes: [
+            Calor(15.0),
+            Consciencia(-6.0),
+            Pensar("\"Não fui eu.\" Saiu num sussurro, como criança apanhada com a mão no pote."),
+            Dizer("Porfíri", "Foi o senhor, e mais ninguém. Dois dias."),
+        ],
+    ),
+    (
+        id: "p3_silencio",
+        quando: Fato("p3_silencio"),
+        acoes: [
+            Calor(8.0),
+            Consciencia(-2.0),
+            Pensar("Fiquei olhando a parede. Ele esperou um minuto inteiro, com paciência de médico."),
+            Dizer("Porfíri", "Pense. O sofrimento também é uma boa coisa. Dois dias."),
+        ],
+    ),
+    (
+        id: "p3_perguntar",
+        quando: Fato("p3_perguntar"),
+        acoes: [
+            Calor(5.0),
+            Consciencia(4.0),
+            Pensar("\"E o que eu ganho com isso?\""),
+            Dizer("Porfíri", "Vida. O senhor ainda tem muita pela frente. Torne-se um sol, e todos o verão. Dois dias."),
+        ],
+    ),
+    (
+        id: "prazo",
+        quando: Inicio,
+        algum: ["p3_negar", "p3_silencio", "p3_perguntar"],
+        acoes: [
+            Sair("porfiri"),
+            Elenco(quem: "svidrigailov", em: "palais"),
+            Calor(10.0),
+            Pensar("Dois dias. Na Siénnaia há uma encruzilhada. No canal há água. E no Palais de Cristal, um homem que diz ter uma proposta para mim."),
+            Destino("palais"),
+            Objetivo("Dois dias. Svidrigáilov espera no Palais de Cristal; a delegacia, na outra ponta da cidade."),
+        ],
+    ),
+    (
+        id: "segunda_vez",
+        quando: Interagir(em: "sonia", raio: 10.0, dica: "Voltar e contar a Sônia"),
+        requer: ["calou", "prazo"],
+        acoes: [
+            Consciencia(10.0),
+            Pensar("\"Fui eu, Sônia.\" Disse de uma vez, da porta, antes que a coragem fosse embora de novo."),
+            Dizer("Sônia", "Eu sabia. Desde ontem eu sabia. Vá à encruzilhada, beije a terra, diga a todos. Eu vou atrás do senhor para onde for."),
+        ],
+    ),
+
+    // ───────────────────────── 10. Svidrigáilov ─────────────────────────
+    (
+        id: "svidrigailov",
+        quando: Interagir(em: "palais", raio: 10.0, dica: "Sentar-se com Svidrigáilov"),
+        requer: ["prazo"],
+        acoes: [
+            Dizer("Svidrigáilov", "Moro parede-meia com Sófia Semiónovna. A parede é fina, e eu tenho uma cadeira boa. Sei quem o senhor é e o que fez."),
+            Dizer("Svidrigáilov", "Não denuncio ninguém. Tenho dinheiro e nenhum uso para ele. Um passaporte, três mil rublos, um coche até a estrada de Vladímirka. De lá, a América."),
+            Dizer("Svidrigáilov", "Em troca, quase nada. Diga à sua irmã que eu não sou o monstro que ela pensa."),
+            Escolha(
+                titulo: "Ele sorri com os lábios muito vermelhos. Atrás da vidraça, o céu escurece.",
+                opcoes: [
+                    ("Aceitar o passaporte e o dinheiro", "aceitou"),
+                    ("Recusar e levantar da mesa", "recusou"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "aceitou",
+        quando: Fato("aceitou"),
+        acoes: [
+            Copeques(300000),
+            Consciencia(-12.0),
+            Pensar("Peguei o maço. Era gordo e morno, como coisa viva."),
+            Dizer("Svidrigáilov", "Vá esta noite, debaixo da chuva. Com um tempo destes, guarda nenhum põe o nariz na rua. Eu também viajo. Para a América."),
+            Destino("vladimirka"),
+            Objetivo("A fuga: chegue à estrada de Vladímirka antes que Porfíri feche a cidade"),
+        ],
+    ),
+    (
+        id: "recusou",
+        quando: Fato("recusou"),
+        acoes: [
+            Consciencia(6.0),
+            Pensar("\"Guarde o seu dinheiro.\" Ele deu de ombros, sem se ofender."),
+            Dizer("Svidrigáilov", "Como queira. Então sobram duas estradas: a bala na testa ou a Vladímirka dos forçados. Eu, por mim, vou para a América."),
+            Destino("siennaia"),
+            Objetivo("Sobram a encruzilhada da Siénnaia, a delegacia e a água do canal."),
+        ],
+    ),
+    (
+        id: "noite",
+        quando: Inicio,
+        algum: ["aceitou", "recusou"],
+        acoes: [
+            Sair("svidrigailov"),
+            Tempo("tempestade"),
+            Pensar("A tempestade desabou sobre a cidade. Água saindo pelos bueiros, trovão em cima do canal. O Nievá sobe esta noite."),
+        ],
+    ),
+    (
+        id: "america",
+        quando: Horas(evento: "noite", horas: 8.0),
+        acoes: [
+            Tempo("livre"),
+            Consciencia(-4.0),
+            Pensar("Corre na rua: um senhor bem vestido se matou com um tiro diante da torre dos bombeiros. Disse ao sentinela que ia para a América."),
+        ],
+    ),
+
+    // ───────────────────────── 11. Os desfechos ─────────────────────────
+    // São caminhos que se excluem: `avulso` em todos, para `--capitulo` abrir em qualquer um
+    // deles sem dar os outros por percorridos.
+    // Confissão: contou a Sônia, a consciência ainda de pé, e a escada da delegacia.
+    (
+        id: "encruzilhada",
+        quando: Interagir(em: "siennaia", raio: 16.0, dica: "Ajoelhar no meio da praça"),
+        avulso: true,
+        requer: ["prazo"],
+        algum: ["contou", "segunda_vez"],
+        se: [ConscienciaAcima(30.0)],
+        acoes: [
+            Consciencia(10.0),
+            Pensar("Ajoelhei no meio da praça e beijei a terra suja, com gosto. \"Olha o bêbado!\", riu um. \"Vai a Jerusalém, despede-se da pátria\", disse outro."),
+            Pensar("As palavras \"eu matei\" morreram na boca. Mas Sônia estava ali, meio escondida atrás de uma barraca, e eu soube que ela iria comigo até o fim."),
+            Destino("delegacia"),
+            Objetivo("A confissão: suba à delegacia e diga"),
+        ],
+    ),
+    (
+        id: "confissao",
+        quando: Interagir(em: "delegacia", raio: 10.0, dica: "Subir e confessar"),
+        avulso: true,
+        requer: ["prazo"],
+        algum: ["contou", "segunda_vez"],
+        se: [ConscienciaAcima(35.0)],
+        acoes: [
+            Dizer("Pórokh", "O senhor por aqui? O estudante, se bem me lembro. Em que posso servir?"),
+            Pensar("Não saiu nada. Desci um lance de escada. No pátio, Sônia, branca, de mãos juntas. Subi outra vez."),
+            Pensar("\"Fui eu que matei a velha do penhor, a machado, e roubei.\""),
+        ],
+    ),
+    (
+        id: "fim_confissao_dupla",
+        quando: Lido("confissao"),
+        requer: ["lizavieta_cai"],
+        acoes: [Fim("CONFISSÃO\n\nOito anos de trabalhos forçados na Sibéria. O tribunal pesou a confissão espontânea, a doença e as duas mortes.\nSônia foi atrás do comboio. Debaixo do travesseiro dele ficou o Evangelho que era de Lizavieta.\nFaltam sete anos. Ele começou a contar.")],
+    ),
+    (
+        id: "fim_confissao",
+        quando: Lido("confissao"),
+        impede: ["lizavieta"],
+        acoes: [Fim("CONFISSÃO\n\nSeis anos de trabalhos forçados na Sibéria. O tribunal pesou a confissão espontânea e a doença.\nSônia foi atrás do comboio. Lizavieta, que naquela noite não voltou a tempo, manda dizer que reza por ele.\nFaltam cinco anos. Ele começou a contar.")],
+    ),
+    (
+        id: "sem_sonia",
+        quando: Interagir(em: "delegacia", raio: 10.0, dica: "Subir e confessar"),
+        avulso: true,
+        requer: ["prazo"],
+        impede: ["contou", "segunda_vez"],
+        se: [ConscienciaAcima(35.0)],
+        acoes: [
+            Pensar("Diante da porta do tenente, pensei em Sônia. Sozinho eu não consigo dizer. Ela precisa saber primeiro."),
+            Destino("sonia"),
+            Objetivo("Conte a Sônia. Depois, a delegacia."),
+        ],
+    ),
+    (
+        id: "recuo",
+        quando: Interagir(em: "delegacia", raio: 10.0, dica: "Subir e confessar"),
+        avulso: true,
+        requer: ["prazo"],
+        se: [ConscienciaAbaixo(35.0)],
+        acoes: [
+            Consciencia(-3.0),
+            Pensar("Subi até a porta do tenente, e a mão não chegou ao trinco. Quem confessa ainda acredita em alguma coisa. Eu estou oco."),
+        ],
+    ),
+    // Fuga: o dinheiro de Svidrigáilov e a estrada, se a polícia ainda não fechou a saída.
+    (
+        id: "fuga",
+        quando: Area(em: "vladimirka", raio: 40.0),
+        requer: ["aceitou"],
+        se: [CalorAbaixo(80.0)],
+        acoes: [Fim("FUGA\n\nO coche passou a barreira debaixo de chuva, e ninguém pediu papéis.\nHamburgo, depois um vapor. Em Nova York há trabalho, e ninguém sabe ler o nome no passaporte.\nA velha vem todas as noites. Senta na beira da cama e ri baixinho, sacudindo os ombros. Ele não contou a ninguém. Não tem a quem.")],
+    ),
+    (
+        id: "barreira",
+        quando: Area(em: "vladimirka", raio: 40.0),
+        requer: ["aceitou"],
+        se: [CalorAcima(80.0)],
+        acoes: [Fim("PRISÃO\n\nNa barreira da estrada, um sargento ergueu a lanterna até o rosto dele e não devolveu o passaporte.\nFuga, e dinheiro alheio no bolso: o tribunal não precisou de mais nada. Quinze anos.\nPela Vladímirka ele foi mesmo. A pé, de grilhões, no comboio dos forçados.")],
+    ),
+    // Prisão: o prazo de Porfíri vence, ou o calor chega ao máximo antes.
+    (
+        id: "prazo_vencido",
+        quando: Horas(evento: "prazo", horas: 48.0),
+        avulso: true,
+        impede: ["confissao"],
+        acoes: [
+            Calor(100.0),
+            Pensar("Os dois dias passaram. Porfíri não precisa mais de prova. Tem a mim."),
+        ],
+    ),
+    (
+        id: "prisao",
+        quando: CalorAcima(95.0),
+        requer: ["crime"],
+        impede: ["confissao"],
+        acoes: [Fim("PRISÃO\n\nVieram de madrugada: dois guardas e o escrivão. Porfíri ficou à porta, sem rir.\nSem confissão, não houve atenuante. Quinze anos de trabalhos forçados nas minas.\nNo tribunal ele repetiu que a ideia estava certa, e que só o executante não prestou.")],
+    ),
+    (
+        id: "preso_antes",
+        quando: CalorAcima(99.0),
+        impede: ["crime"],
+        acoes: [Fim("PRISÃO\n\nDesordem, furto, resistência. Levaram-no ao distrito pelo meio da praça, com gente olhando.\nSeis meses na casa de correção.\nA velha do penhor continua viva, emprestando a juros. A ideia ficou onde estava, à espera.")],
+    ),
+    // Suicídio: a água, para quem já não tem consciência com que confessar.
+    (
+        id: "parapeito",
+        quando: Interagir(em: "ponte_vozniessienski", raio: 12.0, dica: "Debruçar-se no parapeito"),
+        avulso: true,
+        requer: ["crime"],
+        se: [ConscienciaAbaixo(30.0)],
+        acoes: [
+            Pensar("A água do canal, escura, com manchas de óleo. Um parapeito baixo, um salto. Ninguém olha."),
+            Escolha(
+                titulo: "O parapeito é baixo.",
+                opcoes: [
+                    ("Passar a perna por cima", "pulou"),
+                    ("Recuar", "recuou"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "pulou",
+        quando: Fato("pulou"),
+        avulso: true,
+        acoes: [],
+    ),
+    (
+        id: "recuou",
+        quando: Fato("recuou"),
+        avulso: true,
+        acoes: [
+            Consciencia(4.0),
+            Pensar("Não. Água suja, gente parando para ver, um guarda com vara de gancho. Recuei."),
+        ],
+    ),
+    (
+        id: "margem",
+        quando: Interagir(em: "canal", raio: 12.0, dica: "Descer até a água"),
+        avulso: true,
+        requer: ["recuou"],
+        se: [ConscienciaAbaixo(22.0)],
+        acoes: [
+            Pensar("Os degraus de pedra descem até a água. Aqui não há parapeito nem gente."),
+            Escolha(
+                titulo: "A água bate no último degrau.",
+                opcoes: [
+                    ("Continuar descendo", "afundou"),
+                    ("Subir de volta para a rua", "subiu"),
+                ],
+            ),
+        ],
+    ),
+    (
+        id: "afundou",
+        quando: Fato("afundou"),
+        avulso: true,
+        acoes: [],
+    ),
+    (
+        id: "subiu",
+        quando: Fato("subiu"),
+        avulso: true,
+        acoes: [
+            Consciencia(4.0),
+            Pensar("Subi. Não sei se por coragem ou por falta dela."),
+        ],
+    ),
+    (
+        id: "suicidio",
+        quando: Inicio,
+        algum: ["pulou", "afundou"],
+        acoes: [Fim("SUICÍDIO\n\nA água do canal fechou sem barulho. Um barqueiro achou o corpo de manhã, preso às estacas da ponte.\nNo bolso do casaco não havia bilhete.\nPorfíri Pietróvitch foi ao enterro. Ficou até o fim, de chapéu na mão, e não disse a ninguém por quê.")],
+    ),
+]

@@ -1,0 +1,682 @@
+//! Corpos de verdade: malhas esculpidas, com textura e esqueleto, lidas de `assets/gente/*.glb`.
+//! Quem está perto do jogador ganha um; de longe continua valendo o vulto leve de `gente.rs`.
+//! Cada pessoa tem duas malhas presas ao mesmo esqueleto: a completa e a simplificada
+//! (`<nome>_longe.glb`), trocadas pela distância. O movimento vem de `esqueleto.rs`.
+
+use std::collections::HashMap;
+
+use bevy::{
+    asset::{LoadState, io::file::FileAssetReader},
+    camera::visibility::{RenderLayers, VisibilityRange},
+    ecs::query::QueryFilter,
+    light::NotShadowCaster,
+    gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode, GltfSkin},
+    mesh::{
+        morph::{MeshMorphWeights, MorphWeights},
+        skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
+    },
+    pbr::gltf::standard_material_from_gltf_material,
+    prelude::*,
+};
+
+use crate::{
+    mundo::cidade::{Cena, Materiais},
+    config::Config,
+    povo::esqueleto::{Animo, Esqueleto, MAX_ELOS, No, Papel},
+    povo::gente::Tipo,
+    jogo::jogador::Jogador,
+    povo::multidao::{DETALHE, Pessoa, VULTO_ATE},
+    jogo::vida::Fase,
+};
+
+/// Até aqui vale a malha completa; daqui até `LONGE`, a simplificada. Medido na rua mais
+/// cheia: a completa (28 mil triângulos em oito peças) custa uns 0,3 ms por pessoa, e a 8 m
+/// já não se distingue da simplificada em 720p.
+const PERTO: f32 = 8.0;
+pub const LONGE: f32 = 50.0;
+const FOLGA: f32 = 5.0;
+/// Até aqui a sombra de cada um anda com ele; mais longe, é a do vulto parado.
+const SOMBRA_VIVA: f32 = 18.0;
+/// Quantas pessoas podem ter corpo ao mesmo tempo.
+const MAXIMO: usize = 64;
+/// Corpos entregues por quadro, para a chegada de uma multidão não travar a tela.
+const POR_QUADRO: usize = 3;
+/// Desses, quantos podem ser montados do zero; os outros têm de sair da [`Reserva`].
+const MONTADOS_POR_QUADRO: usize = 1;
+/// Corpos sem dono guardados por molde.
+const GUARDADOS: usize = 3;
+/// Fim da faixa da malha simplificada. Nenhum corpo chega até aqui: `encarnar` o recolhe antes.
+pub const DESPE: f32 = LONGE + FOLGA + 3.0;
+/// Camada que só o sol enxerga: o que está nela faz sombra e não aparece na tela.
+pub const CAMADA_DE_SOMBRA: usize = 1;
+/// Luz do céu roçando os contornos da pele e do pano (ver `cena.wesl`).
+const BORDA: f32 = 0.55;
+
+const NOMES: [(Tipo, &str); 8] = [
+    (Tipo::Operario, "operario"),
+    (Tipo::Mercador, "mercador"),
+    (Tipo::Estudante, "estudante"),
+    (Tipo::Guarda, "guarda"),
+    (Tipo::Mulher, "mulher"),
+    (Tipo::Senhora, "senhora"),
+    (Tipo::Velho, "velho"),
+    (Tipo::Menino, "menino"),
+];
+
+pub struct Peca {
+    pub malha: Handle<Mesh>,
+    pub material: Handle<Cena>,
+    /// Com esqueleto: as matrizes de repouso e os nós que servem de junta. Sem: o nó a que se prende.
+    pub pele: Option<(Handle<SkinnedMeshInverseBindposes>, Vec<usize>)>,
+    pub no: usize,
+    pub longe: bool,
+    /// Quantos alvos de rosto a malha traz (piscar, boca, sorriso, cenho), ou zero.
+    pub alvos: usize,
+}
+
+impl Peca {
+    /// Malha com alvos só é desenhada se disser de quem são os pesos: os da raiz do corpo.
+    pub fn pesos(&self, raiz: Entity) -> Option<MeshMorphWeights> {
+        (self.alvos > 0).then_some(MeshMorphWeights::Reference(raiz))
+    }
+}
+
+/// A ordem dos alvos nos modelos de `ferramentas/gente`.
+const PISCAR: usize = 0;
+const BOCA: usize = 1;
+const SORRISO: usize = 2;
+const CENHO: usize = 3;
+
+/// Rosto vivo: pisca de tempos em tempos, mexe a boca enquanto fala, e cada um traz a sua
+/// cara de descanso, mais ou menos fechada.
+pub fn rosto_vivo(pesos: &mut [f32], agora: f32, dt: f32, semente: f32, falando: bool) {
+    if pesos.len() <= CENHO {
+        return;
+    }
+    // Uma piscada de um sexto de segundo a cada três a seis segundos, cada um no seu compasso.
+    let periodo = 2.8 + 3.4 * (semente * 0.731).fract().abs();
+    let desde = (agora / periodo + semente).rem_euclid(1.0) * periodo;
+    pesos[PISCAR] = (1.0 - (desde - 0.085).abs() / 0.085).max(0.0);
+    // A boca abre e fecha em sílabas desiguais; calada, fecha depressa.
+    let silaba = ((agora * 9.1 + semente).sin() * (agora * 5.3 + semente * 2.0).sin()).abs();
+    let boca = if falando { 0.16 + 0.62 * silaba } else { 0.0 };
+    pesos[BOCA] += (boca - pesos[BOCA]) * (20.0 * dt).min(1.0);
+    let feitio = (semente * 1.37).fract().abs();
+    let sorriso = if falando { 0.5 * (feitio - 0.55).max(0.0) } else { 0.0 };
+    pesos[SORRISO] += (sorriso - pesos[SORRISO]) * (4.0 * dt).min(1.0);
+    pesos[CENHO] = 0.08 + 0.42 * (1.0 - feitio) * (1.0 - pesos[SORRISO]);
+}
+
+impl Molde {
+    /// Os pesos do rosto, para pôr na raiz do corpo; `None` em modelo sem alvos.
+    pub fn rosto(&self) -> Option<MorphWeights> {
+        let alvos = self.pecas.iter().map(|p| p.alvos).max().unwrap_or(0);
+        if alvos == 0 { None } else { MorphWeights::new(vec![0.0; alvos], None).ok() }
+    }
+}
+
+pub struct Molde {
+    /// Material sem textura da malha que só faz sombra.
+    pub sombra: Handle<StandardMaterial>,
+    pub nos: Vec<No>,
+    /// Pais antes dos filhos.
+    pub ordem: Vec<usize>,
+    pub pecas: Vec<Peca>,
+    pub esqueleto: Esqueleto,
+}
+
+struct Pendente {
+    /// Gente de rua tem tipo; o elenco do romance e o próprio jogador se pedem pelo nome.
+    tipo: Option<usize>,
+    nome: String,
+    perto: Handle<Gltf>,
+    longe: Option<Handle<Gltf>>,
+}
+
+#[derive(Resource, Default)]
+pub struct Corpos {
+    pub moldes: Vec<Molde>,
+    por_tipo: [Vec<usize>; 8],
+    por_nome: HashMap<String, usize>,
+    /// Arquivos que existem na pasta (sem o `.glb`), carregados ou não.
+    arquivos: Vec<String>,
+    pasta: String,
+    pendentes: Vec<Pendente>,
+    /// Há arquivo para este tipo de gente: a multidão nem cria os membros de torno.
+    previstos: [bool; 8],
+}
+
+impl Corpos {
+    pub fn previsto(&self, tipo: Tipo) -> bool {
+        self.previstos[tipo as usize]
+    }
+
+    pub fn existe(&self, nome: &str) -> bool {
+        self.arquivos.iter().any(|a| a == nome)
+    }
+
+    /// O molde de um personagem pelo nome do arquivo, quando já chegou.
+    pub fn molde_de(&self, nome: &str) -> Option<usize> {
+        self.por_nome.get(nome).copied()
+    }
+
+    /// Manda ler um modelo que não é de gente de rua. Pedir de novo não custa nada.
+    pub fn pedir(&mut self, nome: &str, servidor: &AssetServer) {
+        if !self.existe(nome) || self.por_nome.contains_key(nome) || self.pendentes.iter().any(|p| p.nome == nome) {
+            return;
+        }
+        let longe = format!("{nome}_longe");
+        self.pendentes.push(Pendente {
+            tipo: None,
+            nome: nome.to_owned(),
+            perto: servidor.load(format!("{}/{nome}.glb", self.pasta)),
+            longe: self.existe(&longe).then(|| servidor.load(format!("{}/{longe}.glb", self.pasta))),
+        });
+    }
+
+    fn escolher(&self, tipo: Tipo, figura: u32) -> Option<usize> {
+        let lista = &self.por_tipo[tipo as usize];
+        (!lista.is_empty()).then(|| lista[figura as usize % lista.len()])
+    }
+}
+
+/// O corpo de uma pessoa: a raiz do modelo e as entidades dos ossos que a pose move.
+#[derive(Component)]
+pub struct Corpo {
+    molde: usize,
+    raiz: Entity,
+    /// Na ordem de `Esqueleto::elos`.
+    juntas: Vec<Entity>,
+    ciclo: f32,
+    ultimo: Vec2,
+    rapidez: f32,
+    olhar: f32,
+}
+
+#[derive(Component)]
+pub struct Junta;
+
+/// Quem vai sentado na boleia de um coche. A entidade fica no tampo do assento, olhando
+/// para -Z como o coche; ganha corpo quando chega perto, e até lá vale o `vulto` de formas simples.
+#[derive(Component)]
+pub struct Boleeiro {
+    pub tipo: Tipo,
+    pub figura: u32,
+    pub vulto: Entity,
+    /// Até quando gesticula, depois de falar.
+    pub gesto: f32,
+}
+
+/// Enquanto a pessoa tem corpo, o vulto de formas simples só faz sombra, e só de longe: cada
+/// corpo com esqueleto é um desenho à parte em cada cascata do sol, e o vulto vai em lote.
+fn ensombrar(commands: &mut Commands, vulto: Entity, ate: f32) {
+    commands.entity(vulto).insert((RenderLayers::layer(CAMADA_DE_SOMBRA), VisibilityRange::abrupt(SOMBRA_VIVA.min(ate), ate)));
+}
+
+fn desensombrar(commands: &mut Commands, vulto: Entity, ate: f32) {
+    commands.entity(vulto).remove::<RenderLayers>().insert(VisibilityRange::abrupt(0.0, ate));
+}
+
+/// Monta os nós e as malhas de um molde debaixo de `dono`. Devolve a raiz e as juntas que a pose move.
+/// A gente de rua passa por [`Reserva::vestir`], que reaproveita corpos; o elenco chama direto.
+pub fn vestir(commands: &mut Commands, molde: &Molde, dono: Entity, base: Transform) -> (Entity, Vec<Entity>) {
+    let raiz = commands.spawn((ChildOf(dono), base, Visibility::Inherited)).id();
+    if let Some(rosto) = molde.rosto() {
+        commands.entity(raiz).insert(rosto);
+    }
+    let mut nos = vec![Entity::PLACEHOLDER; molde.nos.len()];
+    for &i in &molde.ordem {
+        let pai = molde.nos[i].pai.map_or(raiz, |p| nos[p]);
+        nos[i] = commands.spawn((ChildOf(pai), molde.nos[i].local, Visibility::Inherited, Junta)).id();
+    }
+    // A sombra sai sempre da malha simples, numa camada que só o sol enxerga: desenhar a
+    // malha completa de novo em cada cascata de sombra custava mais que a própria gente.
+    let leve = molde.pecas.iter().any(|p| p.longe && p.pele.is_some());
+    for peca in &molde.pecas {
+        let faixa = if peca.longe { VisibilityRange::abrupt(PERTO, DESPE) } else { VisibilityRange::abrupt(0.0, PERTO) };
+        let base = (Mesh3d(peca.malha.clone()), MeshMaterial3d(peca.material.clone()), faixa);
+        let id = match &peca.pele {
+            Some((avesso, juntas)) => {
+                let pele = || SkinnedMesh { inverse_bindposes: avesso.clone(), joints: juntas.iter().map(|&j| nos[j]).collect() };
+                if leve && peca.longe {
+                    let faixa = VisibilityRange::abrupt(0.0, SOMBRA_VIVA);
+                    let sombra = commands.spawn((ChildOf(raiz), Mesh3d(peca.malha.clone()), MeshMaterial3d(molde.sombra.clone()), pele(), RenderLayers::layer(CAMADA_DE_SOMBRA), faixa)).id();
+                    if let Some(pesos) = peca.pesos(raiz) {
+                        commands.entity(sombra).insert(pesos);
+                    }
+                }
+                commands.spawn((ChildOf(raiz), base, pele())).id()
+            }
+            None => commands.spawn((ChildOf(nos[peca.no]), base)).id(),
+        };
+        if let Some(pesos) = peca.pesos(raiz) {
+            commands.entity(id).insert(pesos);
+        }
+        if leve {
+            commands.entity(id).insert(NotShadowCaster);
+        }
+    }
+    (raiz, molde.esqueleto.elos.iter().map(|elo| nos[elo.no]).collect())
+}
+
+/// Corpos sem dono, à espera do próximo que precise do mesmo molde. Montar um corpo são umas
+/// setenta entidades, e fazer isso a cada pessoa que chegava perto dava um tranco na
+/// caminhada; passar o corpo adiante é só trocar de pai.
+#[derive(Resource, Default)]
+pub struct Reserva(HashMap<usize, Vec<(Entity, Vec<Entity>)>>);
+
+impl Reserva {
+    fn tem(&self, molde: usize) -> bool {
+        self.0.get(&molde).is_some_and(|guardados| !guardados.is_empty())
+    }
+
+    /// Veste `dono` com um corpo do molde: um guardado, se houver, senão um novo.
+    fn vestir(&mut self, commands: &mut Commands, moldes: &[Molde], molde: usize, dono: Entity, base: Transform) -> (Entity, Vec<Entity>) {
+        match self.0.get_mut(&molde).and_then(Vec::pop) {
+            Some((raiz, juntas)) => {
+                commands.entity(raiz).insert((ChildOf(dono), base, Visibility::Inherited));
+                (raiz, juntas)
+            }
+            None => vestir(commands, &moldes[molde], dono, base),
+        }
+    }
+
+    /// Guarda o corpo para o próximo; com a reserva do molde cheia, desfaz.
+    fn despir(&mut self, commands: &mut Commands, corpo: &Corpo) {
+        let guardados = self.0.entry(corpo.molde).or_default();
+        if guardados.len() < GUARDADOS {
+            commands.entity(corpo.raiz).remove::<ChildOf>().insert(Visibility::Hidden);
+            guardados.push((corpo.raiz, corpo.juntas.clone()));
+        } else {
+            commands.entity(corpo.raiz).despawn();
+        }
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Corpos>().init_resource::<Reserva>()
+        .add_systems(Startup, procurar)
+        .add_systems(Update, (montar, (encarnar, animar).chain().after(Fase::Gente)));
+}
+
+/// Descobre que arquivos existem e pede a leitura deles. A lista fica pronta antes de a
+/// multidão nascer; os modelos em si chegam aos poucos, em segundo plano.
+fn procurar(mut corpos: ResMut<Corpos>, config: Res<Config>, servidor: Res<AssetServer>) {
+    if !config.corpos {
+        return;
+    }
+    let pasta = FileAssetReader::get_base_path().join("assets").join(&config.gente);
+    let Ok(arquivos) = std::fs::read_dir(&pasta) else { return };
+    let mut nomes: Vec<String> = arquivos
+        .flatten()
+        .filter_map(|a| a.file_name().into_string().ok())
+        .filter_map(|a| a.strip_suffix(".glb").map(str::to_owned))
+        .collect();
+    nomes.sort();
+    corpos.arquivos = nomes.clone();
+    corpos.pasta = config.gente.clone();
+    for nome in nomes.iter().filter(|n| !n.ends_with("_longe") && !n.ends_with("_medio")) {
+        let prefixo = nome.trim_end_matches(|c: char| c.is_ascii_digit());
+        // Quem não é gente de rua (o elenco do romance) só é lido quando alguém pede.
+        let Some(tipo) = NOMES.iter().position(|(_, p)| *p == prefixo) else { continue };
+        let longe = format!("{nome}_longe");
+        corpos.previstos[tipo] = true;
+        corpos.pendentes.push(Pendente {
+            tipo: Some(tipo),
+            nome: nome.clone(),
+            perto: servidor.load(format!("{}/{nome}.glb", config.gente)),
+            longe: nomes.contains(&longe).then(|| servidor.load(format!("{}/{longe}.glb", config.gente))),
+        });
+    }
+    info!("corpos: {} modelos de gente a carregar", corpos.pendentes.len());
+}
+
+struct Arquivos<'a> {
+    gltfs: &'a Assets<Gltf>,
+    nos: &'a Assets<GltfNode>,
+    malhas: &'a Assets<GltfMesh>,
+    peles: &'a Assets<GltfSkin>,
+    tintas: &'a Assets<GltfMaterial>,
+    formas: &'a Assets<Mesh>,
+}
+
+/// Lê nós e peças de um arquivo. As juntas saem como índices na lista `nomes` (a do arquivo
+/// de perto), para as duas malhas compartilharem o mesmo esqueleto.
+fn ler(
+    a: &Arquivos,
+    arquivo: &Handle<Gltf>,
+    longe: bool,
+    nomes: Option<&HashMap<String, usize>>,
+    cenas: &mut Assets<Cena>,
+    modelo: &Cena,
+) -> Result<(Vec<No>, Vec<Peca>), String> {
+    let gltf = a.gltfs.get(arquivo).ok_or("arquivo ainda não carregado")?;
+    let lidos: Vec<&GltfNode> = gltf.nodes.iter().map(|h| a.nos.get(h).ok_or("nó ausente")).collect::<Result<_, _>>()?;
+    let mut nos = vec![No::default(); lidos.len()];
+    for no in &lidos {
+        nos[no.index].nome = no.name.clone();
+        nos[no.index].local = no.transform;
+        for filho in &no.children {
+            let filho = a.nos.get(filho).ok_or("nó filho ausente")?;
+            nos[filho.index].pai = Some(no.index);
+        }
+    }
+    // No arquivo de longe os ossos são achados pelo nome no esqueleto de perto.
+    let indice = |no: usize| match nomes {
+        Some(nomes) => nomes.get(&nos[no].nome).copied().ok_or_else(|| format!("osso {} só existe na malha de longe", nos[no].nome)),
+        None => Ok(no),
+    };
+    let mut tintas: HashMap<AssetId<GltfMaterial>, Handle<Cena>> = HashMap::new();
+    let mut pecas = Vec::new();
+    for no in &lidos {
+        let Some(malha) = no.mesh.as_ref().and_then(|m| a.malhas.get(m)) else { continue };
+        let pele = match &no.skin {
+            Some(pele) => {
+                let pele = a.peles.get(pele).ok_or("pele ausente")?;
+                let juntas = pele.joints.iter().map(|j| indice(a.nos.get(j).ok_or("junta ausente")?.index)).collect::<Result<Vec<_>, String>>()?;
+                Some((pele.inverse_bind_matrices.clone(), juntas))
+            }
+            None => None,
+        };
+        for primitiva in &malha.primitives {
+            let material = match primitiva.material.as_ref() {
+                Some(tinta) => tintas
+                    .entry(tinta.id())
+                    .or_insert_with(|| {
+                        let base = a.tintas.get(tinta).map(standard_material_from_gltf_material).unwrap_or_default();
+                        cenas.add(Cena { base, extension: modelo.extension.clone() })
+                    })
+                    .clone(),
+                None => cenas.add(Cena { base: StandardMaterial::default(), extension: modelo.extension.clone() }),
+            };
+            // Peça solta (um chapéu preso à cabeça): fica no nó dela, que precisa existir de perto.
+            let preso = if pele.is_some() { 0 } else { indice(no.index)? };
+            let alvos = a.formas.get(&primitiva.mesh).and_then(|forma| forma.morph_target_names().map(<[String]>::len).filter(|&n| n > 0).or_else(|| forma.has_morph_targets().then_some(4)));
+            pecas.push(Peca { malha: primitiva.mesh.clone(), material, pele: pele.clone(), no: preso, longe, alvos: alvos.unwrap_or(0) });
+        }
+    }
+    Ok((nos, pecas))
+}
+
+/// Junta o que o carregador leu num molde pronto para virar gente.
+fn montar(
+    mut corpos: ResMut<Corpos>,
+    servidor: Res<AssetServer>,
+    gltfs: Res<Assets<Gltf>>,
+    nos: Res<Assets<GltfNode>>,
+    malhas: Res<Assets<GltfMesh>>,
+    peles: Res<Assets<GltfSkin>>,
+    tintas: Res<Assets<GltfMaterial>>,
+    formas: Res<Assets<Mesh>>,
+    materiais: Res<Materiais>,
+    mut cenas: ResMut<Assets<Cena>>,
+    mut padroes: ResMut<Assets<StandardMaterial>>,
+    mut sombras: Local<Option<Handle<StandardMaterial>>>,
+) {
+    if corpos.pendentes.is_empty() {
+        return;
+    }
+    let a = Arquivos { gltfs: &gltfs, nos: &nos, malhas: &malhas, peles: &peles, tintas: &tintas, formas: &formas };
+    let sombra = sombras.get_or_insert_with(|| padroes.add(StandardMaterial::default())).clone();
+    let falhou = |h: &Handle<Gltf>| matches!(servidor.load_state(h), LoadState::Failed(_));
+    let chegou = |h: &Handle<Gltf>| servidor.is_loaded_with_dependencies(h);
+    let pendentes = std::mem::take(&mut corpos.pendentes);
+    for p in pendentes {
+        if falhou(&p.perto) {
+            warn!("corpos: {}.glb não abriu", p.nome);
+            continue;
+        }
+        let longe_falhou = p.longe.as_ref().is_some_and(falhou);
+        if !chegou(&p.perto) || (!longe_falhou && p.longe.as_ref().is_some_and(|h| !chegou(h))) {
+            corpos.pendentes.push(p);
+            continue;
+        }
+        // O material dos corpos é o liso da cidade (mesma luz do céu), com a textura do modelo.
+        let Some(mut modelo) = cenas.get(&materiais.liso).cloned() else { continue };
+        modelo.extension.proprio.ajuste.z = BORDA;
+        let feito = ler(&a, &p.perto, false, None, &mut cenas, &modelo).and_then(|(nos, mut pecas)| {
+            let esqueleto = Esqueleto::novo(&nos)?;
+            if let Some(longe) = p.longe.as_ref().filter(|_| !longe_falhou) {
+                let nomes: HashMap<String, usize> = nos.iter().enumerate().map(|(i, n)| (n.nome.clone(), i)).collect();
+                match ler(&a, longe, true, Some(&nomes), &mut cenas, &modelo) {
+                    Ok((_, de_longe)) => pecas.extend(de_longe),
+                    Err(erro) => warn!("corpos: {}_longe.glb fica de fora: {erro}", p.nome),
+                }
+            }
+            let mut ordem: Vec<usize> = (0..nos.len()).collect();
+            ordem.sort_by_key(|&i| std::iter::successors(nos[i].pai, |&k| nos[k].pai).count());
+            Ok(Molde { sombra: sombra.clone(), nos, ordem, pecas, esqueleto })
+        });
+        match feito {
+            Ok(molde) => {
+                let (pecas, ossos) = (molde.pecas.len(), molde.esqueleto.elos.len());
+                info!("corpos: {} pronto ({pecas} peças, {} nós, {ossos} ossos na pose, cabeça a {:.2} m)", p.nome, molde.nos.len(), molde.esqueleto.altura);
+                let indice = corpos.moldes.len();
+                corpos.moldes.push(molde);
+                if let Some(tipo) = p.tipo {
+                    corpos.por_tipo[tipo].push(indice);
+                }
+                corpos.por_nome.insert(p.nome.clone(), indice);
+            }
+            Err(erro) => warn!("corpos: {}.glb não serve: {erro}", p.nome),
+        }
+    }
+}
+
+/// Dá corpo a quem chegou perto e recolhe o de quem se afastou.
+fn encarnar(
+    mut commands: Commands,
+    corpos: Res<Corpos>,
+    mut reserva: ResMut<Reserva>,
+    camera: Single<&GlobalTransform, With<Camera3d>>,
+    gente: Query<(Entity, &Pessoa, &Transform, Option<&Corpo>)>,
+    boleias: Query<(Entity, &Boleeiro, &GlobalTransform, Option<&Corpo>), Without<Pessoa>>,
+) {
+    if corpos.moldes.is_empty() {
+        return;
+    }
+    let centro = camera.translation();
+    let mut novos = 0;
+    // Em rua apinhada o alcance encolhe até caberem só os `MAXIMO` mais próximos: quem fica
+    // atrás deles mal se vê, e cada corpo com esqueleto é um desenho à parte para a placa.
+    let mut distancias: Vec<f32> = gente.iter().map(|(_, _, t, _)| t.translation.distance_squared(centro)).collect();
+    let longe = if distancias.len() > MAXIMO {
+        let (_, limite, _) = distancias.select_nth_unstable_by(MAXIMO - 1, f32::total_cmp);
+        limite.sqrt().clamp(PERTO + 2.0 * FOLGA, LONGE)
+    } else {
+        LONGE
+    };
+    // Corpo guardado troca de dono quase de graça; montar um do zero, só um por quadro.
+    let mut montados = 0;
+    let mut cabe = |reserva: &Reserva, molde: usize| {
+        let guardado = reserva.tem(molde);
+        if !guardado {
+            montados += 1;
+        }
+        guardado || montados <= MONTADOS_POR_QUADRO
+    };
+    // O modelo olha para +Z; a pessoa anda para -Z.
+    let meia_volta = Quat::from_rotation_y(std::f32::consts::PI);
+    for (entidade, pessoa, transform, corpo) in &gente {
+        let distancia = transform.translation.distance_squared(centro);
+        match corpo {
+            None if novos < POR_QUADRO && distancia < (longe - FOLGA).powi(2) => {
+                let Some(indice) = corpos.escolher(pessoa.tipo, pessoa.figura) else { continue };
+                if !cabe(&reserva, indice) {
+                    continue;
+                }
+                let molde = &corpos.moldes[indice];
+                let base = Transform::from_rotation(meia_volta * molde.esqueleto.acerto).with_scale(Vec3::splat(pessoa.porte));
+                let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
+                let ciclo = pessoa.figura as f32 * 0.137;
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, olhar: 0.0 });
+                ensombrar(&mut commands, pessoa.vulto, VULTO_ATE);
+                novos += 1;
+            }
+            Some(corpo) if distancia > (longe + FOLGA).powi(2) => {
+                reserva.despir(&mut commands, corpo);
+                commands.entity(entidade).remove::<Corpo>();
+                desensombrar(&mut commands, pessoa.vulto, VULTO_ATE);
+            }
+            _ => {}
+        }
+    }
+    // Os cocheiros: o corpo senta no tampo da boleia, com os pés no estribo. De longe o coche
+    // já traz o seu vulto, e o corpo não pode aparecer junto com ele.
+    let longe = longe.min(DETALHE - FOLGA - 4.0);
+    for (entidade, boleeiro, transform, corpo) in &boleias {
+        let distancia = transform.translation().distance_squared(centro);
+        match corpo {
+            None if novos < POR_QUADRO && distancia < (longe - FOLGA).powi(2) => {
+                let Some(indice) = corpos.escolher(boleeiro.tipo, boleeiro.figura) else { continue };
+                if !cabe(&reserva, indice) {
+                    continue;
+                }
+                let molde = &corpos.moldes[indice];
+                let base = Transform::from_xyz(0.0, -molde.esqueleto.assento(), 0.0).with_rotation(meia_volta * molde.esqueleto.acerto);
+                let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, olhar: 0.0 });
+                ensombrar(&mut commands, boleeiro.vulto, DETALHE);
+                novos += 1;
+            }
+            Some(corpo) if distancia > (longe + FOLGA).powi(2) => {
+                reserva.despir(&mut commands, corpo);
+                commands.entity(entidade).remove::<Corpo>();
+                desensombrar(&mut commands, boleeiro.vulto, DETALHE);
+            }
+            _ => {}
+        }
+    }
+}
+
+type Juntas<'w, 's, 'a> = Query<'w, 's, &'a mut Transform, (With<Junta>, Without<Pessoa>, Without<Jogador>)>;
+
+/// Leva a pose pedida aos ossos do corpo. Serve à gente de rua, aos cocheiros e ao elenco:
+/// cada um traz a sua consulta de juntas.
+pub fn posar<F: QueryFilter>(esqueleto: &Esqueleto, animo: &Animo, aponta: Option<(Vec3, f32)>, do_corpo: &[Entity], juntas: &mut Query<&mut Transform, F>) {
+    let mut locais = [Quat::IDENTITY; MAX_ELOS];
+    let mut pose = esqueleto.postura(animo);
+    if let Some((rumo, peso)) = aponta {
+        esqueleto.apontar(&mut pose, rumo, peso);
+    }
+    let bacia = esqueleto.resolver(&pose, &mut locais);
+    escrever_pose(esqueleto, &locais, bacia, do_corpo, juntas);
+}
+
+/// Escreve nas juntas de uma armação a pose já resolvida por [`Esqueleto::resolver`].
+pub fn escrever_pose<F: QueryFilter>(esqueleto: &Esqueleto, locais: &[Quat; MAX_ELOS], bacia: Vec3, do_corpo: &[Entity], juntas: &mut Query<&mut Transform, F>) {
+    for ((elo, &junta), &rot) in esqueleto.elos.iter().zip(do_corpo).zip(locais) {
+        if elo.papel == Papel::Levado {
+            continue;
+        }
+        if let Ok(mut osso) = juntas.get_mut(junta) {
+            osso.rotation = rot;
+            if elo.papel == Papel::Pelve {
+                osso.translation = bacia;
+            }
+        }
+    }
+}
+
+/// Para onde vira a cabeça: acompanha o jogador que passa perto; fora isso, passeia o olhar pela rua.
+/// `ate_mim` vem no referencial de quem olha, que anda para -Z.
+pub fn mirada(ate_mim: Vec3, agora: f32, semente: f32) -> f32 {
+    let para_mim = f32::atan2(-ate_mim.x, -ate_mim.z).clamp(-1.15, 1.15);
+    let interesse = (1.0 - (ate_mim.length() - 3.0) / 4.0).clamp(0.0, 1.0) * if ate_mim.z < 0.6 { 1.0 } else { 0.0 };
+    let passeio = (agora * 0.37 + semente).sin() * 0.28;
+    passeio + (para_mim - passeio) * interesse
+}
+
+fn animar(
+    tempo: Res<Time>,
+    corpos: Res<Corpos>,
+    jogador: Single<&Transform, With<Jogador>>,
+    mut gente: Query<(&Pessoa, &Transform, &mut Corpo), (Without<Jogador>, Without<Boleeiro>)>,
+    mut cocheiros: Query<(&Boleeiro, &GlobalTransform, &mut Corpo), Without<Pessoa>>,
+    mut rostos: Query<&mut MorphWeights>,
+    mut juntas: Juntas,
+) {
+    let (agora, dt) = (tempo.elapsed_secs(), tempo.delta_secs());
+    if dt == 0.0 {
+        return;
+    }
+    let aqui = jogador.translation;
+    let frente = jogador.forward();
+    for (pessoa, transform, mut corpo) in &mut gente {
+        let esqueleto = &corpos.moldes[corpo.molde].esqueleto;
+        // O passo acompanha o chão percorrido: é o que impede o pé de patinar.
+        let lugar = transform.translation.xz();
+        let andou = lugar.distance(corpo.ultimo);
+        corpo.ultimo = lugar;
+        if andou < 2.0 {
+            corpo.rapidez += (andou / dt - corpo.rapidez) * (8.0 * dt).min(1.0);
+            corpo.ciclo = (corpo.ciclo + andou / esqueleto.passada(corpo.rapidez).max(0.2)).rem_euclid(64.0);
+        }
+        // Quem está às costas do jogador não precisa de pose nova.
+        let ate_mim = aqui - transform.translation;
+        if ate_mim.dot(*frente) > 3.0 {
+            continue;
+        }
+        let postura = pessoa.postura(agora);
+        let alvo = mirada(transform.rotation.inverse() * ate_mim, agora, postura.semente);
+        corpo.olhar += (alvo - corpo.olhar) * (5.0 * dt).min(1.0);
+        let aceno = if postura.falando { (agora * 6.0 + postura.semente).sin() * 0.07 } else { 0.0 };
+        // O rosto só se mexe onde a malha completa está à vista.
+        if ate_mim.length_squared() < (PERTO + 1.0).powi(2) && let Ok(mut rosto) = rostos.get_mut(corpo.raiz) {
+            rosto_vivo(rosto.weights_mut(), agora, dt, postura.semente, postura.falando);
+        }
+
+        let animo = Animo {
+            rapidez: corpo.rapidez,
+            ciclo: corpo.ciclo,
+            tempo: agora,
+            semente: postura.semente,
+            tonto: postura.tonto,
+            falando: postura.falando,
+            olhar: corpo.olhar,
+            aceno,
+            sentado: false,
+        };
+        // Quem ensina o caminho estende o braço para lá: sobe em três décimos, desce no fim.
+        let aponta = pessoa.aponta.filter(|&(_, desde, ate)| agora >= desde && agora < ate).map(|(rumo, desde, ate)| {
+            let para_la = transform.rotation.inverse() * Vec3::new(rumo.x, 0.0, rumo.y);
+            let peso = ((agora - desde) / 0.3).min((ate - agora) / 0.4).clamp(0.0, 1.0);
+            (Vec3::new(-para_la.x, 0.10, -para_la.z), peso * peso * (3.0 - 2.0 * peso))
+        });
+        posar(esqueleto, &animo, aponta, &corpo.juntas, &mut juntas);
+    }
+    for (boleeiro, transform, mut corpo) in &mut cocheiros {
+        let esqueleto = &corpos.moldes[corpo.molde].esqueleto;
+        let lugar = transform.translation().xz();
+        let andou = lugar.distance(corpo.ultimo);
+        corpo.ultimo = lugar;
+        if andou < 2.0 {
+            corpo.rapidez += (andou / dt - corpo.rapidez) * (8.0 * dt).min(1.0);
+            // Um solavanco a cada metro e pouco de calçamento.
+            corpo.ciclo = (corpo.ciclo + andou / 1.3).rem_euclid(64.0);
+        }
+        let ate_mim = aqui - transform.translation();
+        if ate_mim.dot(*frente) > 3.0 {
+            continue;
+        }
+        let semente = boleeiro.figura as f32 * 1.7;
+        let alvo = mirada(transform.rotation().inverse() * ate_mim, agora, semente);
+        corpo.olhar += (alvo - corpo.olhar) * (5.0 * dt).min(1.0);
+        let falando = agora < boleeiro.gesto;
+        if ate_mim.length_squared() < (PERTO + 1.0).powi(2) && let Ok(mut rosto) = rostos.get_mut(corpo.raiz) {
+            rosto_vivo(rosto.weights_mut(), agora, dt, semente, falando);
+        }
+        let animo = Animo {
+            rapidez: corpo.rapidez,
+            ciclo: corpo.ciclo,
+            tempo: agora,
+            semente,
+            tonto: false,
+            falando,
+            olhar: corpo.olhar,
+            aceno: if falando { (agora * 6.0 + semente).sin() * 0.07 } else { 0.0 },
+            sentado: true,
+        };
+        posar(esqueleto, &animo, None, &corpo.juntas, &mut juntas);
+    }
+}

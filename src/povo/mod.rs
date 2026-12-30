@@ -1,0 +1,10 @@
+//! Gente e bichos: a multidão, o elenco do romance, os corpos com esqueleto.
+
+pub mod bichos;
+pub mod cavalos;
+pub mod corpos;
+pub mod elenco;
+pub mod esqueleto;
+pub mod falas;
+pub mod gente;
+pub mod multidao;

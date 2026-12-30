@@ -1,0 +1,76 @@
+# Assets avulsos do repositório da comunidade MakeHuman (um nid por linha; o resto é comentário).
+# Todos CC0 ou CC-BY (o baixador confere a licença no índice e recusa o resto).
+# --- homens: casacos, camisas, uniforme ---
+1815   # Elvs Male Trench Coat1 (Elvaerwyn, CC-BY): sobretudo comprido
+1412   # Male Crude Labcoat (Elvaerwyn, CC0): vira casaco comprido recolorido
+629    # uniform jacket (train driver) (punkduck, CC-BY): túnica de uniforme
+630    # uniform pants (train driver) (punkduck, CC-BY)
+631    # uniform cap (train driver) (punkduck, CC-BY): quepe
+2694   # Vietnam Military Jacket (MrGreaterThan, CC0): blusão solto
+3238   # Monk's robe (Donitz, CC0)
+2542   # Elvs Mens Apron1 (Elvaerwyn, CC-BY): avental de oficina
+1497   # M Trousers 02 (Mindfront, CC-BY)
+27     # Crude Loose Pants (Joel Palmius, CC0)
+# --- barbas e bigodes ---
+3658   # Beard (WojackOWL, CC-BY)
+3655   # Moustache Thick (WojackOWL, CC-BY)
+3654   # Moustace Light (WojackOWL, CC-BY)
+3659   # Mutton Chops (WojackOWL, CC-BY): suíças
+3657   # Goatee Long (WojackOWL, CC-BY)
+# --- mulheres ---
+3640   # Hair Bonnet (WojackOWL, CC-BY): touca
+2494   # Elvs 50s Blouse and Skirt1 (Elvaerwyn, CC-BY): blusa e saia rodada
+137    # Crude gown (Joel Palmius, CC0): sarafã
+1379   # Medieval Dress (non-historical) (punkduck, CC-BY)
+861    # F Coat Duffle (Mindfront, CC-BY)
+# --- criança ---
+2771   # Mono de nen (jpujolar, CC0)
+# --- elenco do romance ---
+2496   # Elvs Mens sweater pant set1 (Elvaerwyn, CC-BY): camisa, colete, gravata e calça (Porfíri)
+1958   # Elvs Long Cardigan1 (Elvaerwyn, CC-BY): cardigã comprido de abas, vira o fraque de Marmieládov
+2501   # Elvs Canadian Airforce Jacket Vintage~Male (Elvaerwyn, CC-BY): túnica de uniforme com cinto (tenente Pólvora)
+3677   # Short Hair B (WojackOWL, CC-BY): cabelo curto desgrenhado (Razumíkhin)
+
+# --- fora da lista de propósito ---
+# Publicados como CC0, mas o .mhclo/.obj traz o cabeçalho "license AGPL3" do MakeClothes antigo.
+# O montador recusa esses arquivos; ficam aqui só para ninguém baixar de novo sem saber:
+#   144  Germanic/Viking clothes (Aethelraed_Unraed, CC0): túnica com cinto, vira camisa de mujique
+#   1774  19th century rural people shirt (javherre, CC0)
+#   2617  Tunic Viking (RehmanPolanski, CC0)
+#   2618  Pants Viking (RehmanPolanski, CC0): calça larga
+#   2619  Boots Viking (RehmanPolanski, CC0): bota enrolada
+#   226  Arabic Male gown Abaya (abumeqbel, CC0): túnica comprida aberta, vira cafetã de mercador
+#   1849  Leather Vest (namuhekam, CC0): colete
+#   130  Topboots one (learning, CC0): bota de cano alto
+#   167  Topboots two (learning, CC0)
+#   3564  Cl reverend hat (culturalibre, CC-BY): chapéu de aba larga
+#   73  scarf (jujube, CC0): cachecol
+#   222  Female Muslim Dress Simple Abaya (abumeqbel, CC0): vestido longo liso de manga comprida
+#   221  Femal Muslim head cover simple hijab (abumeqbel, CC0): vira lenço de cabeça
+#   228  Parthian Head Covering (brkurt, CC0): lenço amarrado
+#   79  Dutch Baby Bonnet (brkurt, CC0)
+#   143  Viking dress (Aethelraed_Unraed, CC0): vestido-avental sobre camisa
+#   1157  Princess Diaries Gown1 (reizibarrientos, CC0): vestido de crinolina
+# Recusados na procura de peças para o elenco, pelo mesmo cabeçalho "license AGPL3":
+#   2119  Hero kalistick (culturalibre, CC0): a única bengala do acervo; Svidrigáilov ficou sem
+#   576  Hair_male_half_bald (grinsegold, CC-BY): cabelo com calva
+#   577  Hair_male_comb_over (grinsegold, CC-BY)
+#   2892  mhair02 (culturalibre, CC0)
+#   176  Southern Belle Ringlets (brkurt, CC0)
+#   2477  Brown hair with bun and red velvet tie (RehmanPolanski, CC0)
+#   18  Renaissance Oval Veil and Wimple (brkurt, CC-BY)
+#   20  Beach Poncho (Rain Slicker) (brkurt, CC0): viraria xale
+#   64  Big Desert Poncho (brkurt, CC-BY): viraria xale
+#   2545  Blue scarf (culturalibre, CC0)
+#   111  Summer Dress One (brkurt, CC0)
+# Licença em ordem, mas sem uso:
+#   3729  Low Taper Fade V2 (WojackOWL, CC-BY): feito para outra malha base (índices de vértice fora da hm08)
+#   3662  Low Taper Fade (WojackOWL, CC-BY): em MASK vira um gorro
+#   3542  Messy Bun (Umongus, CC0): deixa o couro cabeludo à mostra
+#   157  Crude lab coat open (female) (Joel Palmius, CC0)
+#   2090  Elvs Ladies winter scarf 1 OC (Elvaerwyn, CC-BY)
+#   24  Crude Hat (Joel Palmius, CC0)
+#   3656  Goatee (WojackOWL, CC-BY)
+#   3165  BTH Shirt_White (jwoodwor, CC0)
+# Sem malha utilizável no pacote:
+#   3125  BTH_Full_Brown_Beard (jwoodwor, CC0)

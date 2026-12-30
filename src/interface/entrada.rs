@@ -1,0 +1,338 @@
+//! Junta controle, teclado e mouse em intenções. O resto do jogo só lê `Intencao`,
+//! então nenhum outro sistema precisa saber qual dispositivo está em uso.
+
+use std::time::Duration;
+
+use bevy::{
+    input::{
+        gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
+        mouse::AccumulatedMouseMotion,
+    },
+    prelude::*,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
+};
+
+use crate::{config::Config, jogo::eventos::EventoOcorreu};
+
+const SENSIBILIDADE_MOUSE: f32 = 0.0022;
+/// Radianos por segundo com o analógico no máximo.
+const SENSIBILIDADE_ANALOGICO: Vec2 = Vec2::new(2.8, 1.9);
+const ZONA_MORTA: f32 = 0.15;
+
+#[derive(Resource, Default)]
+pub struct Intencao {
+    /// x = lateral, y = frente. Comprimento máximo 1.
+    pub mover: Vec2,
+    /// Giro deste quadro em radianos (x = guinada, y = arfagem).
+    pub olhar: Vec2,
+    pub correr: bool,
+    pub interagir: bool,
+    /// Segunda ação do lugar (comer, acender vela, vender).
+    pub alternativa: bool,
+    /// Abre e fecha o mapa de papel.
+    pub mapa: bool,
+    /// Passa para a próxima hora do dia.
+    pub hora: bool,
+    /// Viagem rápida: +1 ou -1 na lista de lugares do romance.
+    pub viagem: i32,
+    /// Usa o que tem na mão: come, bebe, golpeia.
+    pub usar: bool,
+    /// Atira o que tem na mão.
+    pub atirar: bool,
+    /// Guarda no bolso o que tem na mão, ou tira dele a próxima coisa.
+    pub guardar: bool,
+    /// Empurra com as duas mãos quem está na frente.
+    pub empurrar: bool,
+    /// Numa conversa: a resposta escolhida direto pelo número (0 é a primeira).
+    pub escolha: Option<usize>,
+    /// Numa conversa: sobe (-1) ou desce (+1) na lista de respostas.
+    pub menu: i32,
+    /// Numa conversa: deixa para lá.
+    pub voltar: bool,
+    /// Último dispositivo usado, para o HUD mostrar o botão certo.
+    pub usando_controle: bool,
+}
+
+/// O que se faz com um botão. Uma tabela só ([`Acao::atalho`]) diz que tecla e que botão do
+/// controle disparam cada ação e com que nome ela aparece na tela: a leitura dos
+/// dispositivos, as dicas do HUD e os toques de roteiro (`--toques`) saem todos dela.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Acao {
+    Interagir,
+    Alternativa,
+    Usar,
+    Atirar,
+    Guardar,
+    Empurrar,
+    Voltar,
+    Mapa,
+    Hora,
+    Proximo,
+    Anterior,
+    Sobe,
+    Desce,
+}
+
+#[derive(Clone, Copy)]
+enum Tecla {
+    Teclado(KeyCode),
+    Mouse(MouseButton),
+}
+
+struct Atalho {
+    tecla: Tecla,
+    botao: GamepadButton,
+    /// Como o botão se chama na tela, no teclado e no controle. Por extenso: a fonte do
+    /// jogo não tem setas.
+    nomes: [&'static str; 2],
+    /// Como se chama em `--toques`.
+    roteiro: &'static str,
+}
+
+impl Acao {
+    pub const TODAS: [Acao; 13] = [
+        Acao::Interagir, Acao::Alternativa, Acao::Usar, Acao::Atirar, Acao::Guardar, Acao::Empurrar, Acao::Voltar,
+        Acao::Mapa, Acao::Hora, Acao::Proximo, Acao::Anterior, Acao::Sobe, Acao::Desce,
+    ];
+
+    const fn atalho(self) -> Atalho {
+        use GamepadButton as B;
+        use Tecla::{Mouse, Teclado};
+        let (tecla, botao, nomes, roteiro) = match self {
+            Acao::Interagir => (Teclado(KeyCode::KeyE), B::South, ["E", "A"], "e"),
+            Acao::Alternativa => (Teclado(KeyCode::KeyQ), B::West, ["Q", "X"], "q"),
+            Acao::Usar => (Mouse(MouseButton::Left), B::RightTrigger2, ["botão esquerdo", "RT"], "usar"),
+            Acao::Atirar => (Mouse(MouseButton::Right), B::RightTrigger, ["botão direito", "RB"], "atirar"),
+            Acao::Guardar => (Teclado(KeyCode::KeyR), B::DPadDown, ["R", "direcional baixo"], "guardar"),
+            Acao::Empurrar => (Teclado(KeyCode::KeyF), B::East, ["F", "B"], "f"),
+            Acao::Voltar => (Teclado(KeyCode::Tab), B::East, ["Tab", "B"], "tab"),
+            Acao::Mapa => (Teclado(KeyCode::KeyM), B::Select, ["M", "Select"], "mapa"),
+            Acao::Hora => (Teclado(KeyCode::KeyT), B::DPadUp, ["T", "direcional cima"], "hora"),
+            Acao::Proximo => (Teclado(KeyCode::KeyN), B::DPadRight, ["N", "direcional direita"], "proximo"),
+            Acao::Anterior => (Teclado(KeyCode::KeyB), B::DPadLeft, ["B", "direcional esquerda"], "anterior"),
+            Acao::Sobe => (Teclado(KeyCode::ArrowUp), B::DPadUp, ["seta para cima", "direcional cima"], "cima"),
+            Acao::Desce => (Teclado(KeyCode::ArrowDown), B::DPadDown, ["seta para baixo", "direcional baixo"], "baixo"),
+        };
+        Atalho { tecla, botao, nomes, roteiro }
+    }
+
+    /// A ação que `--toques` chama por este nome.
+    pub fn do_roteiro(nome: &str) -> Option<Acao> {
+        Acao::TODAS.into_iter().find(|a| a.atalho().roteiro == nome)
+    }
+}
+
+/// O que um menu aberto lê dos botões.
+#[derive(Default, Clone, Copy)]
+pub struct Navegacao {
+    pub confirmar: bool,
+    /// A resposta apontada direto pelo número (0 é a primeira).
+    pub escolha: Option<usize>,
+    pub passo: i32,
+    pub voltar: bool,
+}
+
+impl Navegacao {
+    /// Onde o cursor fica, numa lista de `n` itens, depois deste quadro.
+    pub fn mover(&self, cursor: usize, n: usize) -> usize {
+        (cursor as i32 + self.passo).rem_euclid(n.max(1) as i32) as usize
+    }
+
+    /// O item decidido neste quadro, se houve: pelo número, ou confirmando o do cursor.
+    pub fn decidido(&self, cursor: usize, n: usize) -> Option<usize> {
+        self.escolha.filter(|&k| k < n).or(self.confirmar.then_some(cursor)).filter(|&k| k < n)
+    }
+}
+
+/// Um menu como o HUD o escreve: o título e as opções numeradas, com a marca no cursor.
+pub fn menu_escrito<T: std::fmt::Display>(titulo: &str, cursor: usize, opcoes: impl IntoIterator<Item = T>) -> String {
+    let linhas = opcoes.into_iter().enumerate().map(|(k, o)| format!("{} {}  {o}", if k == cursor { "›" } else { "  " }, k + 1));
+    std::iter::once(titulo.to_string()).chain(linhas).collect::<Vec<_>>().join("\n")
+}
+
+impl Intencao {
+    /// O nome, na tela, do botão que faz `acao` no dispositivo que está em uso.
+    pub fn rotulo(&self, acao: Acao) -> &'static str {
+        acao.atalho().nomes[usize::from(self.usando_controle)]
+    }
+
+    /// Com um menu na tela os botões são dele: entrega o que ele lê e apaga o resto, para
+    /// que nada mais no jogo os veja neste quadro.
+    pub fn tomar_menu(&mut self) -> Navegacao {
+        let lido = Navegacao { confirmar: self.interagir, escolha: self.escolha, passo: self.menu, voltar: self.voltar || self.alternativa };
+        (self.interagir, self.alternativa, self.usar, self.atirar) = (false, false, false, false);
+        (self.guardar, self.empurrar, self.hora, self.viagem) = (false, false, false, 0);
+        lido
+    }
+}
+
+/// Roda antes de tudo que reage ao jogador.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LerEntrada;
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Intencao>()
+        .add_systems(Startup, prender_cursor)
+        .add_systems(Update, (alternar_pausa, ler).chain().in_set(LerEntrada))
+        .add_systems(PostUpdate, vibrar);
+}
+
+/// Pulso curto no controle quando a história avança.
+fn vibrar(
+    mut eventos: MessageReader<EventoOcorreu>,
+    intencao: Res<Intencao>,
+    controles: Query<Entity, With<Gamepad>>,
+    mut pedidos: MessageWriter<GamepadRumbleRequest>,
+) {
+    if eventos.read().count() == 0 || !intencao.usando_controle {
+        return;
+    }
+    for gamepad in &controles {
+        pedidos.write(GamepadRumbleRequest::Add {
+            gamepad,
+            duration: Duration::from_millis(180),
+            intensity: GamepadRumbleIntensity::weak_motor(0.5),
+        });
+    }
+}
+
+/// Zona morta radial: não cria "degrau" ao sair dela nem prende o analógico nos eixos.
+pub fn zona_morta(v: Vec2) -> Vec2 {
+    let forca = v.length();
+    if forca <= ZONA_MORTA {
+        return Vec2::ZERO;
+    }
+    v / forca * ((forca - ZONA_MORTA) / (1.0 - ZONA_MORTA)).min(1.0)
+}
+
+fn prender_cursor(
+    config: Res<Config>,
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    if !config.automatico() {
+        definir_cursor(&mut cursor, true);
+    }
+}
+
+fn definir_cursor(cursor: &mut CursorOptions, preso: bool) {
+    cursor.visible = !preso;
+    cursor.grab_mode = if preso {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
+}
+
+fn alternar_pausa(
+    config: Res<Config>,
+    teclas: Res<ButtonInput<KeyCode>>,
+    controles: Query<&Gamepad>,
+    mut tempo: ResMut<Time<Virtual>>,
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    let apertou = teclas.just_pressed(KeyCode::Escape)
+        || controles.iter().any(|c| c.just_pressed(GamepadButton::Start));
+    if !apertou || config.automatico() {
+        return;
+    }
+    let pausar = !tempo.is_paused();
+    if pausar {
+        tempo.pause();
+    } else {
+        tempo.unpause();
+    }
+    definir_cursor(&mut cursor, !pausar);
+}
+
+fn ler(
+    config: Res<Config>,
+    tempo: Res<Time<Virtual>>,
+    teclas: Res<ButtonInput<KeyCode>>,
+    botoes: Res<ButtonInput<MouseButton>>,
+    mouse: Res<AccumulatedMouseMotion>,
+    controles: Query<&Gamepad>,
+    mut intencao: ResMut<Intencao>,
+) {
+    let usava_controle = intencao.usando_controle;
+    *intencao = Intencao {
+        usando_controle: usava_controle,
+        ..default()
+    };
+    if tempo.is_paused() {
+        return;
+    }
+
+    let eixo = |mais: KeyCode, menos: KeyCode| {
+        f32::from(teclas.pressed(mais)) - f32::from(teclas.pressed(menos))
+    };
+    let mut mover = Vec2::new(
+        eixo(KeyCode::KeyD, KeyCode::KeyA),
+        eixo(KeyCode::KeyW, KeyCode::KeyS),
+    );
+    if config.passeio {
+        mover.y = 0.8;
+    }
+    let mut olhar = -mouse.delta * SENSIBILIDADE_MOUSE;
+    let mut correr = teclas.pressed(KeyCode::ShiftLeft);
+    if mouse.delta != Vec2::ZERO || teclas.get_pressed().next().is_some() || botoes.get_pressed().next().is_some() {
+        intencao.usando_controle = false;
+    }
+
+    for controle in &controles {
+        let esquerdo = zona_morta(controle.left_stick());
+        let direito = zona_morta(controle.right_stick());
+        mover += esquerdo;
+        // Curva quadrática: mira fina perto do centro, giro rápido na borda.
+        olhar += Vec2::new(-direito.x, direito.y)
+            * direito.length()
+            * SENSIBILIDADE_ANALOGICO
+            * tempo.delta_secs();
+        correr |= controle.any_pressed([GamepadButton::LeftTrigger, GamepadButton::LeftThumb]);
+        if esquerdo != Vec2::ZERO
+            || direito != Vec2::ZERO
+            || controle.get_pressed().next().is_some()
+        {
+            intencao.usando_controle = true;
+        }
+    }
+
+    // Botões apertados por roteiro, para conferir o jogo sem ninguém na cadeira.
+    let (agora, dt) = (tempo.elapsed_secs(), tempo.delta_secs());
+    let roteiro: Vec<&str> = config.toques.iter().filter(|(quando, _)| *quando <= agora && *quando > agora - dt).map(|(_, botao)| botao.as_str()).collect();
+    let apertou = |acao: Acao| {
+        let atalho = acao.atalho();
+        let na_mao = match atalho.tecla {
+            Tecla::Teclado(tecla) => teclas.just_pressed(tecla),
+            Tecla::Mouse(botao) => botoes.just_pressed(botao),
+        };
+        na_mao || controles.iter().any(|c| c.just_pressed(atalho.botao)) || roteiro.contains(&atalho.roteiro)
+    };
+    intencao.interagir = apertou(Acao::Interagir);
+    intencao.alternativa = apertou(Acao::Alternativa);
+    intencao.mapa = apertou(Acao::Mapa);
+    intencao.hora = apertou(Acao::Hora);
+    intencao.viagem = i32::from(apertou(Acao::Proximo)) - i32::from(apertou(Acao::Anterior));
+    intencao.usar = apertou(Acao::Usar);
+    intencao.atirar = apertou(Acao::Atirar);
+    intencao.guardar = apertou(Acao::Guardar);
+    intencao.empurrar = apertou(Acao::Empurrar);
+    intencao.voltar = apertou(Acao::Voltar) || teclas.just_pressed(KeyCode::Backspace);
+    intencao.menu = i32::from(apertou(Acao::Desce)) - i32::from(apertou(Acao::Sobe));
+    let digitos = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];
+    intencao.escolha = digitos.iter().position(|&d| teclas.just_pressed(d)).or_else(|| roteiro.iter().find_map(|r| r.parse::<usize>().ok()).and_then(|n| n.checked_sub(1)));
+    intencao.mover = mover.clamp_length_max(1.0);
+    intencao.olhar = olhar;
+    intencao.correr = correr;
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn zona_morta_filtra_ruido_e_preserva_o_maximo() {
+        assert_eq!(zona_morta(Vec2::new(0.1, 0.05)), Vec2::ZERO);
+        assert!((zona_morta(Vec2::X).length() - 1.0).abs() < 1e-5);
+        assert!(zona_morta(Vec2::new(0.16, 0.0)).length() < 0.02);
+    }
+}

@@ -1,0 +1,8 @@
+//! O que se joga: Raskólnikov, as mãos, as conversas, a sobrevivência e a história.
+
+pub mod coisas;
+pub mod conversa;
+pub mod eu;
+pub mod eventos;
+pub mod jogador;
+pub mod vida;

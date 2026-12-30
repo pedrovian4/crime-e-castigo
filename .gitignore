@@ -1,0 +1,32 @@
+# Compilação
+/target
+
+# Python
+/.venv
+__pycache__/
+*.pyc
+
+# Dados brutos e intermediários: os scripts de ferramentas/ baixam e refazem
+/dados-osm
+/dados-gente
+/dados-bichos
+/assets/gente-teste
+
+# Saída do jogo (--fotos, --lugares, --retratos)
+/fotos
+
+# Material de trabalho local: livro, roteiro e anotações
+*.pdf
+*.epub
+/roteiro
+/game-design
+/docs
+LEIA.md
+
+# Sistema, editores e segredos
+.DS_Store
+*.swp
+.idea/
+.vscode/
+.claude/
+.env*
