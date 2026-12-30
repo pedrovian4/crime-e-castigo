@@ -59,14 +59,20 @@ pub struct Ambiente {
     pub deriva: Vec4,
     /// w: quanto a água dos canais encrespa.
     pub agua: Vec4,
+    /// x: quanto a roupa de quem está na rua está molhada; y: quanta lama há na barra.
+    pub gente: Vec4,
+    /// rgb: a luz direta (sol, ou o céu claro da noite branca), na medida em que o motor a soma.
+    pub direta: Vec4,
 }
 
 /// O que é de cada material e não muda depois de criado.
 #[derive(ShaderType, Debug, Clone, Default)]
 pub struct Proprio {
-    /// x: quanto este material balança com o vento; y: quanto treme.
+    /// x: quanto este material balança com o vento; y: quanto treme. Na gente, z: quanto o
+    /// pano é solto (saia 1, calça um terço); w: a altura do corpo, em metros.
     pub balanco: Vec4,
-    /// x: tipo de superfície, y: metros por repetição da textura, z: força do relevo.
+    /// x: tipo de superfície, y: metros por repetição da textura, z: força do relevo. Na
+    /// gente, w: de que é a peça (`pele::Parte`).
     pub ajuste: Vec4,
 }
 

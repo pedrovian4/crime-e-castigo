@@ -16,6 +16,7 @@ pub mod marcha;
 pub mod lacos;
 pub mod memoria;
 pub mod multidao;
+pub mod pele;
 pub mod olhar;
 pub mod rosto;
 pub mod rumos;

@@ -15,7 +15,7 @@ use bevy::{
 use crate::{
     mundo::cidade::{ALTURA_LAMPIAO, AmbienteComum, Materiais},
     atmosfera::clima::{self, Clima, Tempo},
-    povo::corpos::CAMADA_DE_SOMBRA,
+    povo::{corpos::CAMADA_DE_SOMBRA, pele},
     config::Config,
     interface::entrada::Intencao,
     jogo::jogador::MoverJogador,
@@ -80,6 +80,11 @@ pub struct Atmosfera {
     /// Graus à sombra e quanto chove (0 a 1): o que o corpo de quem anda na rua sente.
     pub graus: f32,
     pub chuva: f32,
+    /// O vento ao rés do chão, em m/s: o que mexe na roupa de quem passa.
+    pub vento: Vec2,
+    /// Quanto a roupa de quem está na rua está molhada, e quanta lama há na barra (0 a 1).
+    pub gente_molhada: f32,
+    pub lama: f32,
 }
 
 impl Atmosfera {
@@ -241,6 +246,8 @@ fn encobrir(mut c: Paleta, clima: &Clima) -> Paleta {
 /// De quanto em quanto tempo os materiais são repintados; o shader faz a passagem entre
 /// uma pintura e outra, de modo que o vento não anda aos degraus.
 const PINTURA: f32 = 0.25;
+/// O vento do clima vai de 0 a pouco mais de 1; na rua, isso são metros por segundo.
+const VENTO_NA_RUA: f32 = 9.0;
 
 #[derive(Default)]
 struct Pintura {
@@ -379,6 +386,10 @@ fn aplicar(
     if passou < PINTURA && !relampago && !pintura.relampago {
         return;
     }
+    // Quem já estava na rua quando o jogo abre na chuva já está molhado.
+    if pintura.quando.is_none() {
+        (atmosfera.gente_molhada, atmosfera.lama) = (if clima.ar.chuva > 0.05 { 1.0 } else { 0.0 }, clima.molhado);
+    }
     pintura.quando = Some(agora);
     pintura.relampago = relampago;
     atmosfera.lampioes = c.lampioes;
@@ -388,6 +399,9 @@ fn aplicar(
     atmosfera.tempo = clima.tempo();
     atmosfera.graus = clima.temperatura(relogio.hora);
     atmosfera.chuva = clima.ar.chuva;
+    atmosfera.vento = clima.vento() * VENTO_NA_RUA;
+    atmosfera.gente_molhada = pele::molhar(atmosfera.gente_molhada, clima.ar.chuva, passou.min(1.0));
+    atmosfera.lama = pele::enlamear(atmosfera.lama, clima.molhado, passou.min(1.0));
     // O clarão do relâmpago é luz fria que vem de todo lado, sem sombra.
     let raio = Vec3::new(0.72, 0.82, 1.0) * clima.clarao;
     // Parte da luz do céu vai pelo shader, que a faz vir de cima; o resto é ambiente plano.
@@ -444,6 +458,8 @@ fn aplicar(
     // Com vento a água dos canais encrespa; no ar parado fica um espelho mole.
     let agua = Vec4::new(0.0, 0.0, 0.0, 0.16 + 0.42 * forca.min(1.2));
     let (vento_antes, vento, deriva) = (pintura.vento[0], pintura.vento[1], pintura.deriva);
+    let (gente_molhada, lama) = (atmosfera.gente_molhada, atmosfera.lama);
+    let direta = luz.color.to_linear().to_vec3() * luz.illuminance;
     comum.pintar(&aparelho, &fila, |d| {
         d.vento_antes = vento_antes;
         d.vento = vento;
@@ -462,6 +478,8 @@ fn aplicar(
         d.clima = Vec4::new(clima.molhado, clima.ar.chuva, clima.clarao, clima.neblina);
         d.deriva = deriva;
         d.agua = agua;
+        d.gente = Vec4::new(gente_molhada, lama, 0.0, 0.0);
+        d.direta = direta.extend(0.0);
     });
 }
 

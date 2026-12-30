@@ -153,6 +153,9 @@ pub struct Pessoa {
     pub(crate) saudou: f32,
     /// Faz parte de uma cena de rua (`cenas.rs`): qual.
     pub em_cena: Option<u32>,
+    /// O vento que a roupa sente, atrasado como o pano, e o número que o shader lê (`pele.rs`).
+    pub(crate) pano: Vec2,
+    pub(crate) marca: u32,
 }
 
 /// Uma reação a caminho: entre entender e agir passa um tempo, diferente para cada um.
@@ -261,6 +264,8 @@ impl Pessoa {
             ato: None,
             saudou: -60.0,
             em_cena: None,
+            pano: Vec2::ZERO,
+            marca: 0,
         }
     }
 

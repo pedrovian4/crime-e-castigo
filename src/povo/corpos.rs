@@ -13,6 +13,7 @@ use bevy::{
     light::NotShadowCaster,
     gltf::{Gltf, GltfMaterial, GltfMesh, GltfNode, GltfSkin},
     mesh::{
+        MeshTag,
         morph::{MeshMorphWeights, MorphWeights},
         skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
     },
@@ -31,6 +32,7 @@ use crate::{
     medicao::{Trecho, cronometrar},
     povo::multidao::{DETALHE, Pessoa, VULTO_ATE},
     povo::olhar::{Cena as Vista, Fita, rumo_de},
+    povo::pele::{self, DoCorpo, Parte},
     povo::rosto::{Alvos, Cara, Genio, Rosto, duracao},
     jogo::vida::{Fala, Fase, Susto},
 };
@@ -362,6 +364,8 @@ pub fn vestir(commands: &mut Commands, molde: &Molde, dono: Entity, base: Transf
             }
             None => commands.spawn((ChildOf(nos[peca.no]), base)).id(),
         };
+        // A marca da pele e do pano de quem veste este corpo (`pele::corar`).
+        commands.entity(id).insert((MeshTag::new(0), DoCorpo(raiz)));
         if let Some(pesos) = peca.pesos(raiz) {
             commands.entity(id).insert(pesos);
         }
@@ -480,6 +484,8 @@ fn ler(
         None => Ok(no),
     };
     let mut tintas: HashMap<AssetId<GltfMaterial>, Handle<Cena>> = HashMap::new();
+    // De que é cada material (pele, pelos, roupa), pelo nome que o `montar.py` lhe deu.
+    let partes: HashMap<AssetId<GltfMaterial>, Parte> = gltf.named_materials.iter().filter_map(|(nome, tinta)| Some((tinta.id(), Parte::do_material(nome)?))).collect();
     let mut pecas = Vec::new();
     for no in &lidos {
         let Some(malha) = no.mesh.as_ref().and_then(|m| a.malhas.get(m)) else { continue };
@@ -497,7 +503,14 @@ fn ler(
                     .entry(tinta.id())
                     .or_insert_with(|| {
                         let base = a.tintas.get(tinta).map(standard_material_from_gltf_material).unwrap_or_default();
-                        cenas.add(Cena { base, extension: modelo.extension.clone() })
+                        let mut extension = modelo.extension.clone();
+                        let parte = partes.get(&tinta.id()).copied();
+                        extension.proprio.ajuste.w = parte.map_or(0.0, |p| p as u8 as f32);
+                        // Só o pano voa. De longe é tudo uma peça só, e vai junto.
+                        if !matches!(parte, Some(Parte::Roupa | Parte::Inteiro)) {
+                            extension.proprio.balanco.z = 0.0;
+                        }
+                        cenas.add(Cena { base, extension })
                     })
                     .clone(),
                 None => cenas.add(Cena { base: StandardMaterial::default(), extension: modelo.extension.clone() }),
@@ -547,6 +560,7 @@ fn montar(
         // O material dos corpos é o liso da cidade (mesma luz do céu), com a textura do modelo.
         let Some(mut modelo) = cenas.get(&materiais.liso).cloned() else { continue };
         modelo.extension.proprio.ajuste.z = BORDA;
+        modelo.extension.proprio.balanco.z = pele::frouxo(&p.nome);
         let feito = ler(&a, &p.perto, false, None, &mut cenas, &modelo).and_then(|(nos, mut pecas)| {
             let esqueleto = Esqueleto::novo(&nos)?;
             if let Some(longe) = p.longe.as_ref().filter(|_| !longe_falhou) {
@@ -559,6 +573,12 @@ fn montar(
             let mut ordem: Vec<usize> = (0..nos.len()).collect();
             ordem.sort_by_key(|&i| std::iter::successors(nos[i].pai, |&k| nos[k].pai).count());
             let alvos = pecas.iter().find(|p| p.alvos > 0).map(|p| p.tracos).unwrap_or_default();
+            // A altura do corpo vai a cada material: o shader mede por ela onde é rosto e onde é barra.
+            for peca in &pecas {
+                if let Some(mut tinta) = cenas.get_mut(&peca.material) {
+                    tinta.extension.proprio.balanco.w = esqueleto.altura;
+                }
+            }
             let soltas = maos_soltas(&nos, &ordem, esqueleto.maos);
             Ok(Molde { soltas, alvos, sombra: sombra.clone(), nos, ordem, pecas, esqueleto })
         });

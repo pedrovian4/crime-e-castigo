@@ -7,6 +7,8 @@ import bevy_pbr::render::{
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::{view, globals},
+    mesh_functions,
+    shadows,
 };
 
 @if(VISIBILITY_RANGE_DITHER)
@@ -17,9 +19,11 @@ import bevy_pbr::render::mesh_view_bindings::{view_transmission_texture, view_tr
 
 // O que é de cada material e não muda: o resto (`Cena`) é um só para a cidade inteira.
 struct Proprio {
-    // x: quanto este material balança com o vento; y: quanto treme
+    // x: quanto este material balança com o vento; y: quanto treme;
+    // na gente, z: quanto o pano é solto, w: a altura do corpo
     balanco: vec4<f32>,
-    // x: tipo, y: metros por repetição da textura, z: força do relevo
+    // x: tipo, y: metros por repetição da textura, z: força do relevo;
+    // na gente, w: de que é a peça (1 pele, 2 olhos e dentes, 3 pelos, 4 roupa, 5 tudo junto, de longe)
     ajuste: vec4<f32>,
 }
 
@@ -49,6 +53,10 @@ struct Cena {
     deriva: vec4<f32>,
     // w: quanto a água dos canais encrespa
     agua: vec4<f32>,
+    // x: roupa molhada de quem está na rua, y: lama na barra
+    gente: vec4<f32>,
+    // a luz direta, na medida em que o motor a soma
+    direta: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> proprio: Proprio;
@@ -588,9 +596,72 @@ fn fragment(
     }
 
     if tipo < 0.5 && proprio.ajuste.z > 0.0 {
-        // Gente: pele e pano têm penugem, e a luz do céu acende os contornos contra o fundo.
-        let borda = pow(1.0 - saturate(dot(N, V)), 3.0) * proprio.ajuste.z;
-        reflexo = albedo * (cena.ambiente.rgb + cena.ricochete.rgb) * borda * (0.45 + 0.55 * saturate(N.y + 0.6)) * view.exposure;
+        // Gente. Cada peça do corpo sabe de que é, e cada pessoa traz na marca da malha o
+        // estado da pele (`pele.rs`).
+        let parte = proprio.ajuste.w;
+@if(VERTEX_OUTPUT_INSTANCE_INDEX)
+        let marca = mesh_functions::get_tag(in.instance_index);
+@else
+        let marca = 0u;
+@if(VERTEX_OUTPUT_INSTANCE_INDEX)
+        let pe = mesh_functions::get_world_from_local(in.instance_index)[3].y;
+@else
+        let pe = 0.0;
+        let rubor = f32(marca & 31u) / 31.0;
+        let palidez = f32((marca >> 5u) & 15u) / 15.0;
+        let suor = f32((marca >> 9u) & 15u) / 15.0;
+        // Altura no corpo: 0 no chão, 1 no alto da cabeça.
+        let corpo = max(proprio.balanco.w, 0.5);
+        let h = (P.y - pe) / corpo;
+        // A chuva molha primeiro o que olha para cima: ombros, chapéu, o alto da cabeça.
+        let molha = saturate(cena.gente.x * 1.8 - (0.5 - 0.5 * N.y) * 0.8);
+        var penugem = proprio.ajuste.z;
+        var terminador = vec3<f32>(0.0);
+        if parte > 0.5 && parte < 1.5 {
+            // Pele. O rosto é o que fica do queixo para cima; as mãos coram menos.
+            let rosto = smoothstep(0.83, 0.87, h);
+            let cora = rubor * (0.25 + 0.75 * rosto);
+            // Pouco: pele vermelha demais vira cera.
+            albedo = mix(albedo, albedo * vec3<f32>(1.12, 0.84, 0.80), cora * 0.6);
+            let cinza = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+            albedo = mix(albedo, vec3<f32>(cinza) * vec3<f32>(1.04, 1.02, 0.95), palidez * 0.32);
+            // Suor brilha na testa; a chuva, em tudo. Pele molhada não escurece.
+            rug = mix(rug, 0.24, max(suor * rosto * 0.8, molha * 0.85));
+            // Pele não é pelúcia: a borda clara fica quase toda para a lã.
+            penugem *= 0.3;
+            // A passagem da luz para a sombra é larga e vermelha: o vermelho entra mais fundo
+            // na pele que o azul.
+            let ndl = dot(N, cena.luz.xyz);
+            let abre = vec3<f32>(0.36, 0.14, 0.08) * 0.55;
+            let envolve = saturate((vec3<f32>(ndl) + abre) / ((1.0 + abre) * (1.0 + abre)));
+            let a_mais = max(envolve - vec3<f32>(saturate(ndl)), vec3<f32>(0.0));
+            if a_mais.r > 0.004 {
+                let fundo = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), in.world_position);
+                let sombra = shadows::fetch_directional_shadow(0u, in.world_position, Ng, fundo, in.position.xy);
+                terminador = albedo * cena.direta.rgb * a_mais * (sombra * 0.3183 * view.exposure);
+            }
+        } else if parte > 2.5 && parte < 3.5 {
+            // Cabelo e barba: sem o brilho redondo de plástico; molhados, escurecem e brilham.
+            albedo = albedo * mix(1.0, 0.6, molha);
+            rug = mix(max(rug, 0.62), 0.32, molha);
+            penugem *= 0.6 * (1.0 - molha);
+        } else if parte > 3.5 {
+            // Pano molhado escurece, perde o aveludado e pega um brilho baço. De longe a peça
+            // é uma só, com o rosto junto: escurece menos.
+            albedo = albedo * mix(1.0, select(0.55, 0.74, parte > 4.5), molha);
+            rug = mix(rug, 0.5, molha * 0.7);
+            penugem *= 1.0 - 0.85 * molha;
+            // A barra pega a lama da rua: uma linha irregular, mais alta depois da chuva.
+            let lama = cena.gente.y;
+            let ruido = textureSample(t_ruido, s_cor, in.uv * 5.0).r;
+            let linha = (0.10 + 0.16 * lama + 0.07 * (ruido - 0.5)) / corpo;
+            let suja = (1.0 - smoothstep(linha * 0.55, linha, h)) * (0.3 + 0.7 * lama);
+            albedo = mix(albedo, vec3<f32>(0.115, 0.095, 0.075) * mix(1.0, 0.6, cena.gente.x), suja * 0.85);
+            rug = mix(rug, mix(0.92, 0.4, cena.gente.x), suja);
+        }
+        // A luz do céu acende os contornos contra o fundo: muito na lã, pouco na pele.
+        let borda = pow(1.0 - saturate(dot(N, V)), 3.0) * penugem;
+        reflexo = albedo * (cena.ambiente.rgb + cena.ricochete.rgb) * borda * (0.45 + 0.55 * saturate(N.y + 0.6)) * view.exposure + terminador;
     }
 
     pbr_input.material.base_color = vec4<f32>(albedo, 1.0);
