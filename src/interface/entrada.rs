@@ -12,7 +12,7 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 
-use crate::{config::Config, jogo::eventos::EventoOcorreu};
+use crate::{config::Config, jogo::{eventos::EventoOcorreu, jogador::Pisada}};
 
 const SENSIBILIDADE_MOUSE: f32 = 0.0022;
 /// Radianos por segundo com o analógico no máximo.
@@ -51,6 +51,12 @@ pub struct Intencao {
     pub voltar: bool,
     /// Último dispositivo usado, para o HUD mostrar o botão certo.
     pub usando_controle: bool,
+    /// Passo de passeio: metade da velocidade, sem pressa.
+    pub devagar: bool,
+    /// Há quantos segundos cada botão está apertado; zero é solto.
+    seguro: [f32; Acao::TODAS.len()],
+    /// O botão solto neste quadro e quanto tempo ficou apertado.
+    solto: [Option<f32>; Acao::TODAS.len()],
 }
 
 /// O que se faz com um botão. Uma tabela só ([`Acao::atalho`]) diz que tecla e que botão do
@@ -156,6 +162,21 @@ impl Intencao {
         acao.atalho().nomes[usize::from(self.usando_controle)]
     }
 
+    /// O botão está apertado agora.
+    pub fn segurando(&self, acao: Acao) -> bool {
+        self.seguro[acao as usize] > 0.0
+    }
+
+    /// Há quantos segundos o botão está apertado; zero se está solto.
+    pub fn segura_ha(&self, acao: Acao) -> f32 {
+        self.seguro[acao as usize]
+    }
+
+    /// Soltou o botão neste quadro: quanto tempo ele ficou apertado.
+    pub fn soltou(&self, acao: Acao) -> Option<f32> {
+        self.solto[acao as usize]
+    }
+
     /// Com um menu na tela os botões são dele: entrega o que ele lê e apaga o resto, para
     /// que nada mais no jogo os veja neste quadro.
     pub fn tomar_menu(&mut self) -> Navegacao {
@@ -177,14 +198,27 @@ pub fn plugin(app: &mut App) {
         .add_systems(PostUpdate, vibrar);
 }
 
-/// Pulso curto no controle quando a história avança.
+/// Pulso curto no controle quando a história avança, e a batida de cada pé na corrida.
 fn vibrar(
     mut eventos: MessageReader<EventoOcorreu>,
+    mut pisadas: MessageReader<Pisada>,
     intencao: Res<Intencao>,
     controles: Query<Entity, With<Gamepad>>,
     mut pedidos: MessageWriter<GamepadRumbleRequest>,
 ) {
-    if eventos.read().count() == 0 || !intencao.usando_controle {
+    let (historia, pes): (usize, Vec<Pisada>) = (eventos.read().count(), pisadas.read().copied().collect());
+    if !intencao.usando_controle {
+        return;
+    }
+    // Só correndo o pé se sente na mão; andando seria ruído. Cada pé bate do seu lado.
+    for pisada in pes.iter().filter(|p| p.forca > 0.7) {
+        let forca = 0.10 * pisada.forca;
+        let intensity = if pisada.pe == 0 { GamepadRumbleIntensity::strong_motor(forca) } else { GamepadRumbleIntensity::weak_motor(forca) };
+        for gamepad in &controles {
+            pedidos.write(GamepadRumbleRequest::Add { gamepad, duration: Duration::from_millis(45), intensity });
+        }
+    }
+    if historia == 0 {
         return;
     }
     for gamepad in &controles {
@@ -209,7 +243,7 @@ fn prender_cursor(
     config: Res<Config>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
-    if !config.automatico() {
+    if !config.roteirizado() {
         definir_cursor(&mut cursor, true);
     }
 }
@@ -232,7 +266,7 @@ fn alternar_pausa(
 ) {
     let apertou = teclas.just_pressed(KeyCode::Escape)
         || controles.iter().any(|c| c.just_pressed(GamepadButton::Start));
-    if !apertou || config.automatico() {
+    if !apertou || config.roteirizado() {
         return;
     }
     let pausar = !tempo.is_paused();
@@ -252,6 +286,7 @@ fn ler(
     mouse: Res<AccumulatedMouseMotion>,
     controles: Query<&Gamepad>,
     mut intencao: ResMut<Intencao>,
+    mut seguros: Local<[f32; Acao::TODAS.len()]>,
 ) {
     let usava_controle = intencao.usando_controle;
     *intencao = Intencao {
@@ -259,6 +294,7 @@ fn ler(
         ..default()
     };
     if tempo.is_paused() {
+        *seguros = default();
         return;
     }
 
@@ -274,6 +310,7 @@ fn ler(
     }
     let mut olhar = -mouse.delta * SENSIBILIDADE_MOUSE;
     let mut correr = teclas.pressed(KeyCode::ShiftLeft);
+    let mut devagar = teclas.pressed(KeyCode::AltLeft);
     if mouse.delta != Vec2::ZERO || teclas.get_pressed().next().is_some() || botoes.get_pressed().next().is_some() {
         intencao.usando_controle = false;
     }
@@ -298,7 +335,37 @@ fn ler(
 
     // Botões apertados por roteiro, para conferir o jogo sem ninguém na cadeira.
     let (agora, dt) = (tempo.elapsed_secs(), tempo.delta_secs());
-    let roteiro: Vec<&str> = config.toques.iter().filter(|(quando, _)| *quando <= agora && *quando > agora - dt).map(|(_, botao)| botao.as_str()).collect();
+    let roteiro: Vec<&str> = config.toques.iter().filter(|(quando, _)| *quando <= agora && *quando > agora - dt).map(|(_, botao)| toque(botao).0).collect();
+    // No roteiro, `botão*segundos` segura o botão; `w`, `a`, `s`, `d`, `correr` e `devagar` andam,
+    // e `gira<graus>` e `mira<graus>` viram o olhar por igual ao longo desse tempo.
+    let seguros_no_roteiro: Vec<(&str, f32)> =
+        config.toques.iter().map(|(quando, botao)| (*quando, toque(botao))).filter(|(quando, (_, dura))| *quando <= agora && agora < *quando + *dura).map(|(_, t)| t).collect();
+    for &(nome, dura) in &seguros_no_roteiro {
+        let graus = |prefixo: &str| nome.strip_prefix(prefixo).and_then(|g| g.parse::<f32>().ok()).map(|g| g.to_radians() * dt / dura);
+        match nome {
+            "w" => mover.y += 1.0,
+            "s" => mover.y -= 1.0,
+            "d" => mover.x += 1.0,
+            "a" => mover.x -= 1.0,
+            "correr" => correr = true,
+            "devagar" => devagar = true,
+            _ => olhar += Vec2::new(graus("gira").unwrap_or(0.0), graus("mira").unwrap_or(0.0)),
+        }
+    }
+    for (i, acao) in Acao::TODAS.into_iter().enumerate() {
+        let atalho = acao.atalho();
+        let na_mao = match atalho.tecla {
+            Tecla::Teclado(tecla) => teclas.pressed(tecla),
+            Tecla::Mouse(botao) => botoes.pressed(botao),
+        };
+        if na_mao || controles.iter().any(|c| c.pressed(atalho.botao)) || seguros_no_roteiro.iter().any(|(nome, _)| *nome == atalho.roteiro) {
+            // O quadro em que se aperta já conta como segurando.
+            seguros[i] += dt.max(1e-4);
+            intencao.seguro[i] = seguros[i];
+        } else if seguros[i] > 0.0 {
+            intencao.solto[i] = Some(std::mem::take(&mut seguros[i]));
+        }
+    }
     let apertou = |acao: Acao| {
         let atalho = acao.atalho();
         let na_mao = match atalho.tecla {
@@ -323,11 +390,28 @@ fn ler(
     intencao.mover = mover.clamp_length_max(1.0);
     intencao.olhar = olhar;
     intencao.correr = correr;
+    intencao.devagar = devagar && !correr;
+}
+
+/// Um toque do roteiro: o nome do botão e por quantos segundos fica apertado (`e`, `guardar*1.5`).
+fn toque(escrito: &str) -> (&str, f32) {
+    match escrito.split_once('*') {
+        Some((nome, dura)) => (nome, dura.parse().unwrap_or(0.0)),
+        None => (escrito, 0.0),
+    }
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn cada_acao_tem_o_seu_lugar_na_lista() {
+        for (i, acao) in Acao::TODAS.into_iter().enumerate() {
+            assert_eq!(acao as usize, i, "{acao:?} fora de ordem: segurar um botão leria outro");
+        }
+        assert_eq!((toque("guardar*1.5"), toque("e")), (("guardar", 1.5), ("e", 0.0)));
+    }
 
     #[test]
     fn zona_morta_filtra_ruido_e_preserva_o_maximo() {

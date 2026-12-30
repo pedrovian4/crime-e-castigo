@@ -687,6 +687,7 @@ fn animar(
             olhar: cabeca.x,
             aceno: aceno - cabeca.y,
             sentado: false,
+            no_lugar: 0.0,
         };
         // Quem ensina o caminho estende o braço para lá: sobe em três décimos, desce no fim.
         let aponta = pessoa.aponta.filter(|&(_, desde, ate)| agora >= desde && agora < ate).map(|(rumo, desde, ate)| {
@@ -724,6 +725,7 @@ fn animar(
             olhar: cabeca.x,
             aceno: if falando { (agora * 6.0 + semente).sin() * 0.05 } else { 0.0 } - cabeca.y,
             sentado: true,
+            no_lugar: 0.0,
         };
         posar(esqueleto, &animo, None, &corpo.juntas, &mut juntas);
     }

@@ -1,3 +1,5 @@
+use std::f32::consts::{PI, TAU};
+
 use bevy::{
     anti_alias::fxaa::Fxaa,
     camera::Hdr,
@@ -13,17 +15,88 @@ use crate::{
     interface::entrada::{Intencao, LerEntrada},
     mundo::mapa::{Colisao, Mapa},
     jogo::vida::{Empurrao, Fim, Som, Viagem, Vida},
+    povo::esqueleto::passada_de,
 };
 
 pub const ALTURA_OLHOS: f32 = 1.68;
 const RAIO: f32 = 0.35;
+/// Passo de quem não tem pressa (Alt, ou o analógico pela metade).
+const PASSEANDO: f32 = 1.3;
 const ANDANDO: f32 = 2.6;
 const CORRENDO: f32 = 5.2;
 const LIMITE_ARFAGEM: f32 = 1.5;
+/// Parado, o olhar gira até aqui sem os pés saírem do lugar.
+const GIRO_LIVRE: f32 = 0.87;
+/// Quanto o corpo gira a cada passo dado no lugar.
+const GIRO_POR_PASSO: f32 = 0.75;
+/// Quanto a câmera avança quando se olha para o chão: é o pescoço que dobra.
+const AVANCO: f32 = 0.08;
+/// Perna de um homem de 1,78 m, até o modelo chegar e dizer a dele.
+const PERNA: f32 = 0.86;
 
-/// Comprimento do passo: a rota real do ensaio dividida pelos 730 passos do livro.
+/// Comprimento do passo **da história**: a rota real do ensaio dividida pelos 730 passos do
+/// livro. Não é o passo das pernas, que encurta e alonga com a pressa: esse é a [`Pisada`].
 #[derive(Resource)]
 pub struct Passo(pub f32);
+
+/// Um pé do jogador tocou o chão. Sai do ciclo das pernas, o mesmo que desenha o corpo e
+/// balança a câmera: som, tranco no controle e o que os outros ouvem partem daqui.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Pisada {
+    /// 0 esquerdo, 1 direito.
+    pub pe: usize,
+    /// De 0 (pé ante pé) a 1 (correndo).
+    pub forca: f32,
+}
+
+/// A menor volta de `de` até `para`, em radianos, entre -pi e pi.
+pub fn volta(de: f32, para: f32) -> f32 {
+    (para - de + PI).rem_euclid(TAU) - PI
+}
+
+/// Para onde o corpo aponta, separado de para onde se olha. Parado, os pés ficam onde estão
+/// enquanto o olhar não passa de [`GIRO_LIVRE`]; passando, o corpo vai atrás até alcançar.
+/// Andando (`anda` é o rumo do movimento), segue o chão, sem deixar o olhar muito para trás.
+/// Devolve o novo rumo e se o corpo está virando no lugar.
+pub fn rumo_do_corpo(corpo: f32, virando: bool, olhar: f32, anda: Option<f32>, dt: f32) -> (f32, bool) {
+    match anda {
+        Some(rumo) => {
+            // De costas, anda-se de ré: o corpo não dá meia-volta.
+            let pelo_chao = volta(olhar, rumo);
+            let pelo_chao = if pelo_chao.abs() > 1.75 { volta(olhar, rumo + PI) } else { pelo_chao };
+            let alvo = olhar + pelo_chao.clamp(-0.6, 0.6);
+            (corpo + volta(corpo, alvo) * (1.0 - (-9.0 * dt).exp()), false)
+        }
+        None => {
+            let falta = volta(corpo, olhar);
+            let virando = if virando { falta.abs() > 0.08 } else { falta.abs() > GIRO_LIVRE };
+            if !virando {
+                return (corpo, false);
+            }
+            // Mais depressa quanto mais longe, sem nunca passar do olhar.
+            let giro = (2.2 + 3.0 * falta.abs()) * dt;
+            (corpo + falta.signum() * giro.min(falta.abs()), true)
+        }
+    }
+}
+
+/// Quantas pisadas cabem até este ponto do ciclo: duas por passada, a esquerda no começo.
+pub fn pisadas(ciclo: f32) -> i32 {
+    (ciclo * 2.0).floor() as i32
+}
+
+/// O quanto a cabeça sai do lugar no passo: (para a esquerda do corpo, para cima), em metros.
+/// A cabeça real balança mais; o ouvido interno desconta a maior parte, e a câmera também.
+pub fn balanco_da_cabeca(ciclo: f32, rapidez: f32) -> Vec2 {
+    let anda = ((rapidez - 0.08) / 0.42).clamp(0.0, 1.0);
+    let corre = ((rapidez - 2.2) / 1.4).clamp(0.0, 1.0);
+    let fi = TAU * ciclo;
+    // Mais baixa quando o pé chega, mais alta com o corpo em cima dele.
+    let sobe = (fi.sin().abs() - 0.6) * (0.016 + 0.014 * corre) * anda;
+    // Pende para o pé de apoio: esquerdo na primeira metade do ciclo.
+    let pende = 0.005 * anda * (1.0 - corre) * (fi - 0.3).sin();
+    Vec2::new(pende, sobe)
+}
 
 #[derive(Component, Default)]
 pub struct Jogador {
@@ -36,6 +109,19 @@ pub struct Jogador {
     /// Inclinação da cabeça: vodca, delírio, o tranco de um empurrão.
     pub rolo: f32,
     abalo: f32,
+    /// Onde os pés estão. A câmera fica a um palmo disto, não em cima.
+    pub em: Vec2,
+    /// Para onde o corpo aponta; o olhar é a `guinada`.
+    pub corpo: f32,
+    virando: bool,
+    /// Passadas completas das pernas, duas pisadas cada; a fração é o ponto do ciclo.
+    pub ciclo: f32,
+    /// A velocidade de fato, alisada: é ela que dá o tamanho da passada.
+    pub rapidez: f32,
+    /// Comprimento da perna.
+    pub perna: f32,
+    /// Peso que a mão direita leva, em quilos: pende o ombro e a linha do horizonte.
+    pub carga: f32,
 }
 
 impl Jogador {
@@ -53,6 +139,30 @@ impl Jogador {
     pub fn pose(&self, p: Vec2, balanco: f32) -> Transform {
         Transform::from_xyz(p.x, ALTURA_OLHOS + balanco, p.y)
             .with_rotation(Quat::from_euler(EulerRot::YXZ, self.guinada, self.arfagem, self.rolo))
+    }
+
+    /// Os pés estão dando passos no lugar para o corpo alcançar o olhar.
+    pub fn virando(&self) -> bool {
+        self.virando
+    }
+
+    /// Para onde aponta o olhar, no chão.
+    pub fn frente(&self) -> Vec2 {
+        let (sen, cos) = self.guinada.sin_cos();
+        Vec2::new(-sen, -cos)
+    }
+
+    /// Onde ficam os olhos em relação aos pés, no chão: quem olha para baixo dobra o pescoço.
+    pub fn avanco(&self) -> Vec2 {
+        self.frente() * AVANCO * (-self.arfagem / 1.2).clamp(0.0, 1.0)
+    }
+
+    /// A câmera de quem está de pé em `em`, com o balanço do passo.
+    fn de_pe(&self) -> Transform {
+        let balanco = balanco_da_cabeca(self.ciclo, self.rapidez);
+        let (sen, cos) = self.corpo.sin_cos();
+        let esquerda = Vec2::new(-cos, sen);
+        self.pose(self.em + self.avanco() + esquerda * balanco.x, balanco.y)
     }
 }
 
@@ -78,6 +188,7 @@ pub struct MoverJogador;
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Assento>()
+        .add_message::<Pisada>()
         .add_systems(Startup, nascer)
         .configure_sets(Update, MoverJogador.after(LerEntrada))
         .add_systems(Update, mover.in_set(MoverJogador).run_if(|config: Res<Config>| !config.automatico()));
@@ -90,7 +201,7 @@ fn nascer(mut commands: Commands, config: Res<Config>, mapa: Res<Mapa>) -> Resul
         return Err(format!("lugar desconhecido: {id}. Opções: {}", opcoes.join(", ")).into());
     };
     let lugar = &mapa.lugares[indice];
-    let mut jogador = Jogador { lugar: indice, ..default() };
+    let mut jogador = Jogador { lugar: indice, perna: PERNA, ..default() };
     if config.em.is_some() {
         jogador.olhar_para(lugar.vista, lugar.alvo, lugar.altura);
     } else {
@@ -104,6 +215,7 @@ fn nascer(mut commands: Commands, config: Res<Config>, mapa: Res<Mapa>) -> Resul
     if let Some((ponto, graus)) = config.aqui {
         (inicio, jogador.guinada) = (ponto, graus.to_radians());
     }
+    (jogador.em, jogador.corpo) = (inicio, jogador.guinada);
     let camera = commands.spawn((
         jogador.pose(inicio, 0.0),
         jogador,
@@ -142,19 +254,19 @@ fn mover(
     intencao: Res<Intencao>,
     colisao: Res<Colisao>,
     mapa: Res<Mapa>,
-    passo: Res<Passo>,
     vida: Res<Vida>,
     fim: Res<Fim>,
     assento: Res<Assento>,
     mut empurroes: MessageReader<Empurrao>,
     mut viagens: MessageReader<Viagem>,
     mut sons: MessageWriter<Som>,
+    mut pisou: MessageWriter<Pisada>,
     consulta: Single<(&mut Jogador, &mut Transform)>,
 ) {
     let (mut jogador, mut transform) = consulta.into_inner();
     if let Some(viagem) = viagens.read().last() {
         jogador.olhar_para(viagem.para, viagem.olhar, ALTURA_OLHOS);
-        jogador.velocidade = Vec2::ZERO;
+        (jogador.velocidade, jogador.em, jogador.corpo, jogador.rapidez) = (Vec2::ZERO, viagem.para, jogador.guinada, 0.0);
         *transform = jogador.pose(viagem.para, 0.0);
         return;
     }
@@ -170,7 +282,7 @@ fn mover(
         jogador.lugar = (jogador.lugar as i32 + intencao.viagem).rem_euclid(total) as usize;
         let lugar = &mapa.lugares[jogador.lugar];
         jogador.olhar_para(lugar.vista, lugar.alvo, lugar.altura);
-        jogador.velocidade = Vec2::ZERO;
+        (jogador.velocidade, jogador.em, jogador.corpo, jogador.rapidez) = (Vec2::ZERO, lugar.vista, jogador.guinada, 0.0);
         *transform = jogador.pose(lugar.vista, 0.0);
         return;
     }
@@ -181,12 +293,13 @@ fn mover(
 
     // Levado no coche: a cabeça é livre, o corpo vai com o assento.
     let levado = assento.0;
-    jogador.guinada = (jogador.guinada + intencao.olhar.x + levado.map_or(0.0, |l| l.virou)) % std::f32::consts::TAU;
+    jogador.guinada = (jogador.guinada + intencao.olhar.x + levado.map_or(0.0, |l| l.virou)) % TAU;
     jogador.arfagem = (jogador.arfagem + intencao.olhar.y).clamp(-LIMITE_ARFAGEM, LIMITE_ARFAGEM);
     if let Some(levado) = levado {
         jogador.velocidade = Vec2::ZERO;
         jogador.abalo = (jogador.abalo - dt).max(0.0);
         jogador.rolo = jogador.abalo * 0.25 * (tempo.elapsed_secs() * 31.0).sin();
+        (jogador.em, jogador.corpo, jogador.rapidez) = (levado.em, levado.rumo, 0.0);
         *transform = jogador.pose(levado.em, levado.alto);
         return;
     }
@@ -194,13 +307,13 @@ fn mover(
     let (sen, cos) = jogador.guinada.sin_cos();
     let frente = Vec2::new(-sen, -cos);
     let direita = Vec2::new(cos, -sen);
-    let maxima = if intencao.correr { CORRENDO } else { ANDANDO } * vida.folego();
+    let maxima = if intencao.correr { CORRENDO } else if intencao.devagar { PASSEANDO } else { ANDANDO } * vida.folego();
     let alvo = (frente * intencao.mover.y + direita * intencao.mover.x) * maxima;
     // Aceleração exponencial: mesma sensação em qualquer taxa de quadros.
     jogador.velocidade = alvo + (jogador.velocidade - alvo) * (-12.0 * dt).exp();
 
     // Passos curtos: as paredes são linhas, e um quadro lento não pode atravessá-las.
-    let antes = transform.translation.xz();
+    let antes = jogador.em;
     let deslocamento = jogador.velocidade * dt;
     let etapas = (deslocamento.length() / 0.2).ceil().max(1.0);
     let mut depois = antes;
@@ -208,19 +321,132 @@ fn mover(
         depois = colisao.resolver(depois + deslocamento / etapas, RAIO);
     }
     // Mede o deslocamento real, então andar contra a parede não conta passo.
-    let passos = jogador.passos(&passo);
-    jogador.distancia += antes.distance(depois);
-    if jogador.passos(&passo) != passos {
-        let forca = if intencao.correr { 0.55 } else { 0.32 };
-        sons.write(Som::aqui(["passo1", "passo2", "passo3", "passo4"][passos as usize % 4], forca));
+    let andou = antes.distance(depois);
+    jogador.distancia += andou;
+    jogador.em = depois;
+    jogador.rapidez += (andou / dt - jogador.rapidez) * (1.0 - (-8.0 * dt).exp());
+
+    // O corpo vai atrás do olhar: parado, só quando ele passa do que o pescoço dá.
+    let anda = (jogador.rapidez > 0.35 && andou > 0.0).then(|| f32::atan2(-(depois - antes).x, -(depois - antes).y));
+    let (corpo, virando) = rumo_do_corpo(jogador.corpo, jogador.virando, jogador.guinada, anda, dt);
+    let girou = volta(jogador.corpo, corpo).abs();
+    (jogador.corpo, jogador.virando) = (corpo.rem_euclid(TAU), virando);
+
+    // Um ciclo só: as pernas, a câmera e o som saem dele. Quem vira no lugar também pisa.
+    let antes_do_passo = pisadas(jogador.ciclo);
+    let no_lugar = if virando { 0.5 * girou / GIRO_POR_PASSO } else { 0.0 };
+    jogador.ciclo += andou / passada_de(jogador.perna, jogador.rapidez).max(0.2) + no_lugar;
+    let agora_no_passo = pisadas(jogador.ciclo);
+    if agora_no_passo != antes_do_passo {
+        let forca = if virando { 0.15 } else { (jogador.rapidez / CORRENDO).clamp(0.15, 1.0) };
+        sons.write(Som::aqui(["passo1", "passo2", "passo3", "passo4"][agora_no_passo.rem_euclid(4) as usize], 0.18 + 0.40 * forca));
+        pisou.write(Pisada { pe: agora_no_passo.rem_euclid(2) as usize, forca });
     }
+    jogador.ciclo = jogador.ciclo.rem_euclid(64.0);
 
     // A cabeça denuncia o corpo: a vodca balança devagar, o delírio treme, o tranco sacode.
     let t = tempo.elapsed_secs();
     jogador.abalo = (jogador.abalo - dt).max(0.0);
     let tremor = ((30.0 - vida.consciencia) / 30.0).max(0.0) * 0.012 * (t * 23.0).sin();
-    jogador.rolo = (t * 1.1).sin() * 0.06 * (vida.embriaguez / 60.0).min(1.0) + tremor + jogador.abalo * 0.25 * (t * 31.0).sin();
+    // O que pesa na mão direita puxa esse ombro, e o horizonte pende com ele.
+    let pende = -0.0055 * jogador.carga.min(2.0);
+    jogador.rolo = (t * 1.1).sin() * 0.06 * (vida.embriaguez / 60.0).min(1.0) + tremor + jogador.abalo * 0.25 * (t * 31.0).sin() + pende;
 
-    let balanco = (jogador.distancia / passo.0 * std::f32::consts::PI).sin().abs() * 0.035;
-    *transform = jogador.pose(depois, balanco);
+    *transform = jogador.de_pe();
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// Gira o olhar parado e conta os passos que o corpo dá para alcançar.
+    fn girar_parado(graus: f32) -> (f32, usize) {
+        let (mut corpo, mut virando, mut ciclo) = (0.0, false, 0.0_f32);
+        let olhar = graus.to_radians();
+        let mut passos = 0;
+        for _ in 0..240 {
+            let (novo, v) = rumo_do_corpo(corpo, virando, olhar, None, 1.0 / 60.0);
+            let antes = pisadas(ciclo);
+            if v {
+                ciclo += 0.5 * volta(corpo, novo).abs() / GIRO_POR_PASSO;
+            }
+            passos += usize::from(pisadas(ciclo) != antes);
+            (corpo, virando) = (novo, v);
+        }
+        (corpo, passos)
+    }
+
+    #[test]
+    fn parado_o_olhar_gira_sem_mover_os_pes_ate_o_limite() {
+        let (corpo, passos) = girar_parado(45.0);
+        assert_eq!((corpo, passos), (0.0, 0), "45 graus é só pescoço e peito");
+        let (corpo, passos) = girar_parado(90.0);
+        assert!((corpo - 90_f32.to_radians()).abs() < 0.09, "o corpo alcança o olhar: {corpo}");
+        assert!((1..=2).contains(&passos), "90 graus pede um ou dois passos no lugar, deu {passos}");
+        // Pelo outro lado é a mesma coisa.
+        assert!((girar_parado(-120.0).0 + 120_f32.to_radians()).abs() < 0.09);
+    }
+
+    #[test]
+    fn o_corpo_chega_igual_em_qualquer_ritmo_de_quadros() {
+        let chega = |fps: usize| {
+            let (mut corpo, mut virando) = (0.0, false);
+            for _ in 0..fps {
+                (corpo, virando) = rumo_do_corpo(corpo, virando, 2.0, None, 1.0 / fps as f32);
+            }
+            corpo
+        };
+        assert!((chega(30) - chega(90)).abs() < 0.09, "{} e {}", chega(30), chega(90));
+        // Andando de ré, o corpo continua de frente para onde se olha.
+        let (de_re, _) = rumo_do_corpo(0.0, false, 0.0, Some(PI), 0.5);
+        assert!(de_re.abs() < 0.01);
+        // De lado, vira um pouco, não tudo.
+        let (de_lado, _) = rumo_do_corpo(0.0, false, 0.0, Some(PI / 2.0), 2.0);
+        assert!((0.5..0.65).contains(&de_lado), "{de_lado}");
+    }
+
+    #[test]
+    fn cada_pisada_das_pernas_da_um_som_em_qualquer_velocidade() {
+        for rapidez in [0.6, 1.3, 2.6, 5.2] {
+            let (mut ciclo, mut sons, dt) = (0.0_f32, 0, 1.0 / 60.0);
+            let passada = passada_de(PERNA, rapidez);
+            let quadros = (40.0 / (rapidez * dt)) as usize;
+            for _ in 0..quadros {
+                let antes = pisadas(ciclo);
+                ciclo += rapidez * dt / passada;
+                sons += usize::from(pisadas(ciclo) != antes);
+            }
+            // Quarenta metros: duas pisadas por passada, nem uma a mais.
+            let esperado = (40.0 / passada * 2.0) as usize;
+            assert!(sons.abs_diff(esperado) <= 1, "a {rapidez} m/s: {sons} sons para {esperado} pisadas");
+        }
+    }
+
+    #[test]
+    fn a_cabeca_desce_quando_o_pe_chega_e_o_balanco_e_pequeno() {
+        for rapidez in [1.3, 2.6, 5.2] {
+            let chegada = balanco_da_cabeca(0.0, rapidez).y;
+            let no_alto = balanco_da_cabeca(0.25, rapidez).y;
+            assert!(chegada < 0.0 && no_alto > 0.0 && no_alto - chegada < 0.035, "a {rapidez}: {chegada} {no_alto}");
+            // As duas pisadas balançam igual: quem ouve o pé vê a cabeça descer.
+            assert!((balanco_da_cabeca(0.5, rapidez).y - chegada).abs() < 1e-4);
+        }
+        assert_eq!(balanco_da_cabeca(0.3, 0.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_camera_nunca_entra_no_corpo() {
+        // O corpo fica um palmo atrás dos pés; o olhar gira até o limite e o pescoço dobra.
+        let recuo = 0.15;
+        for corpo in [0.0, 1.0, -2.5] {
+            for passo in -10..=10 {
+                for arfagem in [-1.5, -0.8, 0.0, 1.5] {
+                    let j = Jogador { corpo, guinada: corpo + GIRO_LIVRE * passo as f32 / 10.0, arfagem, ..default() };
+                    let (sen, cos) = corpo.sin_cos();
+                    let eixo_do_pescoco = -Vec2::new(-sen, -cos) * recuo;
+                    assert!(j.avanco().distance(eixo_do_pescoco) >= recuo - 1e-4);
+                }
+            }
+        }
+    }
 }

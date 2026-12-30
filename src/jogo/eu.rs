@@ -13,7 +13,10 @@ use crate::{
     config::Config,
     povo::corpos::{CAMADA_DE_SOMBRA, Corpos, Junta, escrever_pose},
     povo::esqueleto::{Animo, MAX_ELOS, Mao, repouso},
-    jogo::jogador::{ALTURA_OLHOS, Jogador, MoverJogador},
+    povo::multidao::Pessoa,
+    jogo::jogador::{ALTURA_OLHOS, Jogador, MoverJogador, volta},
+    jogo::vida::Vida,
+    mundo::mapa::Colisao,
     mundo::malha::{Construtor, Cor, Moldes, amaciar, cor, tom},
 };
 
@@ -60,6 +63,20 @@ impl Item {
             Item::Pao => Some(22.0),
             Item::Peixe => Some(14.0),
             _ => None,
+        }
+    }
+
+    /// Quanto pesa, em quilos: atrasa a mão, alonga o gesto e pende o ombro.
+    pub fn massa(self) -> f32 {
+        match self {
+            Item::Moeda => 0.01,
+            Item::Maca => 0.15,
+            Item::Pao => 0.4,
+            Item::Peixe => 0.5,
+            Item::Pedra => 0.8,
+            Item::Garrafa => 0.9,
+            Item::Repolho => 1.0,
+            Item::Machado => 1.6,
         }
     }
 
@@ -205,7 +222,9 @@ impl Maos {
     /// O gesto em curso e em que ponto dele se está, de 0 a 1.
     pub fn fase(&self, agora: f32) -> Option<(Gesto, f32)> {
         let (gesto, inicio) = self.gesto?;
-        let t = (agora - inicio) / gesto.dura();
+        // O que pesa demora mais a subir e a sair da mão.
+        let peso = if matches!(gesto, Gesto::Golpe | Gesto::Atirar) { 1.0 + 0.12 * self.segura.map_or(0.0, Item::massa) } else { 1.0 };
+        let t = (agora - inicio) / (gesto.dura() * peso);
         (t < 1.0).then_some((gesto, t.max(0.0)))
     }
 
@@ -237,9 +256,11 @@ pub struct MeuCorpo {
     base: [Quat; 2],
     /// O giro que cada mão tem agora, em relação ao repouso.
     giro: [Quat; 2],
-    ciclo: f32,
-    rapidez: f32,
-    andado: f32,
+    /// Há quanto tempo está parado, de mãos vazias.
+    quieto: f32,
+    /// O olhar do quadro anterior e a pressa com que ele vira, alisada: a mão que carrega atrasa.
+    olhava: Vec2,
+    virada: Vec2,
     /// Onde cada punho está (no referencial do modelo) e quanto obedece ao gesto, de 0 a 1.
     punho: [Vec3; 2],
     uso: [f32; 2],
@@ -365,9 +386,9 @@ fn encorpar(
         pega,
         base: bases,
         giro: [Quat::IDENTITY; 2],
-        ciclo: 0.0,
-        rapidez: 0.0,
-        andado: 0.0,
+        quieto: 0.0,
+        olhava: Vec2::ZERO,
+        virada: Vec2::ZERO,
         punho: [Vec3::ZERO; 2],
         uso: [0.0; 2],
         fecho: 0.0,
@@ -380,14 +401,22 @@ type Ossos<'w, 's, 'a> = Query<'w, 's, &'a mut Transform, (With<Junta>, Without<
 /// Do referencial do jogador (olhos na origem, direita, cima, frente do olhar) para o do modelo.
 struct Olhar {
     olho: Vec3,
+    direita: Vec3,
     cima: Vec3,
     frente: Vec3,
 }
 
 impl Olhar {
-    fn novo(arfagem: f32, balanco: f32) -> Self {
+    /// `virada` é quanto o olhar está para a esquerda do corpo; `avanco`, quanto o pescoço dobrou.
+    fn novo(arfagem: f32, balanco: f32, virada: f32, avanco: f32) -> Self {
         let (s, c) = arfagem.sin_cos();
-        Self { olho: Vec3::new(0.0, ALTURA_OLHOS + balanco, RECUO), cima: Vec3::new(0.0, c, -s), frente: Vec3::new(0.0, s, c) }
+        let gira = Quat::from_rotation_y(virada);
+        Self {
+            olho: Vec3::new(0.0, ALTURA_OLHOS + balanco, RECUO) + gira * Vec3::Z * avanco,
+            direita: gira * Vec3::NEG_X,
+            cima: gira * Vec3::new(0.0, c, -s),
+            frente: gira * Vec3::new(0.0, s, c),
+        }
     }
 
     /// `direita` para o lado da mão direita, que no modelo é -X.
@@ -396,7 +425,41 @@ impl Olhar {
     }
 
     fn rumo(&self, direita: f32, cima: f32, frente: f32) -> Vec3 {
-        Vec3::new(-direita, 0.0, 0.0) + self.cima * cima + self.frente * frente
+        self.direita * direita + self.cima * cima + self.frente * frente
+    }
+}
+
+/// Quanto a mão que carrega fica para trás do olhar, em metros (para a direita, para cima).
+/// `virada` é a pressa do olhar em radianos por segundo. Dois centímetros com a maçã, sete com
+/// o machado, e nunca mais que isso.
+fn atraso_da_mao(virada: Vec2, massa: f32) -> Vec2 {
+    let teto = 0.017 + 0.033 * massa.min(2.0);
+    (Vec2::new(virada.x, -virada.y) * 0.035 * (0.4 + massa)).clamp_length_max(teto)
+}
+
+/// O que as mãos fazem quando ninguém lhes pede nada.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Descanso {
+    Soltas,
+    /// Parede a menos de dois palmos: a esquerda se apoia nela, a esta distância.
+    Parede(f32),
+    /// Gente demais em volta: a esquerda sobe à frente do peito.
+    Aperto,
+    /// Parado há tempo: uma esfrega a outra. O número é o ponto do gesto, de 0 a 1.
+    Esfregar(f32),
+}
+
+/// Escolhe o descanso. `parede` é a distância até a parede em frente; `gente`, quantos estão a
+/// um braço; `quieto`, há quantos segundos se está parado.
+fn descanso(parede: Option<f32>, gente: usize, quieto: f32, livres: bool, parado: bool) -> Descanso {
+    const ESPERA: f32 = 10.0;
+    const DURA: f32 = 2.6;
+    const VOLTA: f32 = 17.0;
+    match parede {
+        Some(d) if d < 0.62 && parado => Descanso::Parede(d),
+        _ if gente >= 3 => Descanso::Aperto,
+        _ if livres && quieto > ESPERA && (quieto - ESPERA) % VOLTA < DURA => Descanso::Esfregar((quieto - ESPERA) % VOLTA / DURA),
+        _ => Descanso::Soltas,
     }
 }
 
@@ -420,46 +483,102 @@ fn viver(
     corpos: Res<Corpos>,
     maos: Res<Maos>,
     itens: Res<Itens>,
-    jogador: Single<(&Jogador, &Transform)>,
+    (vida, colisao): (Res<Vida>, Res<Colisao>),
+    jogador: Single<(&mut Jogador, &Transform)>,
+    gente: Query<&Transform, (With<Pessoa>, Without<Jogador>, Without<MeuCorpo>, Without<Junta>)>,
     meu: Option<Single<(&mut MeuCorpo, &mut Transform), Without<Jogador>>>,
     mut ossos: Ossos,
-    mut pecas: Query<(&mut Mesh3d, &mut Transform, &mut Visibility), (Without<Junta>, Without<Jogador>, Without<MeuCorpo>)>,
+    mut pecas: Query<(&mut Mesh3d, &mut Transform, &mut Visibility), (Without<Junta>, Without<Jogador>, Without<MeuCorpo>, Without<Pessoa>)>,
 ) {
     let Some(meu) = meu else { return };
     let (mut corpo, mut lugar) = meu.into_inner();
-    let (jogador, camera) = jogador.into_inner();
+    let (mut jogador, camera) = jogador.into_inner();
     let (agora, dt) = (tempo.elapsed_secs(), tempo.delta_secs());
     if dt == 0.0 {
         return;
     }
     let esqueleto = &corpos.moldes[corpo.molde].esqueleto;
-    let (sen, cos) = jogador.guinada.sin_cos();
+    // O passo, a câmera e o som saem do ciclo do jogador; aqui ele só ganha pernas.
+    (jogador.perna, jogador.carga) = (esqueleto.comprimento_da_perna(), maos.segura.map_or(0.0, Item::massa));
+    let (sen, cos) = jogador.corpo.sin_cos();
     let frente = Vec3::new(-sen, 0.0, -cos);
-    *lugar = Transform::from_translation(camera.translation.with_y(0.0) - frente * RECUO).with_rotation(Quat::from_rotation_y(jogador.guinada));
+    let pes = Vec3::new(jogador.em.x, 0.0, jogador.em.y);
+    *lugar = Transform::from_translation(pes - frente * RECUO).with_rotation(Quat::from_rotation_y(jogador.corpo));
 
-    // O passo acompanha o chão percorrido, como na gente da rua.
-    let andou = (jogador.distancia - corpo.andado).clamp(0.0, 2.0);
-    corpo.andado = jogador.distancia;
-    corpo.rapidez += (andou / dt - corpo.rapidez) * (8.0 * dt).min(1.0);
-    corpo.ciclo = (corpo.ciclo + andou / esqueleto.passada(corpo.rapidez).max(0.2)).rem_euclid(64.0);
-    let animo = Animo { rapidez: corpo.rapidez, ciclo: corpo.ciclo, tempo: agora, semente: 0.7, ..default() };
+    let virada = volta(jogador.corpo, jogador.guinada);
+    let animo = Animo { rapidez: jogador.rapidez, ciclo: jogador.ciclo, tempo: agora, semente: 0.7, no_lugar: f32::from(jogador.virando()), ..default() };
     let mut pose = esqueleto.postura(&animo);
-    // A sombra olha para onde o jogador olha.
-    pose.cabeca = Quat::from_rotation_x(-jogador.arfagem * 0.8);
+    // Primeiro vira a cabeça, depois o peito; os pés só quando o pescoço não dá mais.
+    pose.peito = Quat::from_rotation_y(0.45 * virada) * pose.peito;
+    pose.cabeca = Quat::from_rotation_y(virada) * Quat::from_rotation_x(-jogador.arfagem * 0.8);
 
     // As mãos. O que se segura fica à vista, embaixo e à direita, e acompanha um pouco o olhar.
     let balanco = camera.translation.y - ALTURA_OLHOS;
-    let olhar = Olhar::novo((jogador.arfagem * 0.75).clamp(-0.9, 0.5), balanco);
-    let direto = Olhar::novo(jogador.arfagem, balanco);
-    let passo = (corpo.ciclo * std::f32::consts::TAU).sin() * 0.012 * corpo.rapidez.min(3.0);
-    let mut alvo: [Option<Vec3>; 2] = [None, maos.segura.map(|_| olhar.ponto(0.20, -0.20 + passo, 0.36))];
+    let avanco = jogador.avanco().length();
+    let olhar = Olhar::novo((jogador.arfagem * 0.75).clamp(-0.9, 0.5), balanco, virada, avanco);
+    let direto = Olhar::novo(jogador.arfagem, balanco, virada, avanco);
+    let parado = jogador.rapidez < 0.25;
+    let corre = ((jogador.rapidez - 2.6) / 1.2).clamp(0.0, 1.0);
+    let livres = maos.segura.is_none() && !maos.ocupadas(agora);
+    corpo.quieto = if parado && livres && !jogador.virando() { corpo.quieto + dt } else { 0.0 };
+
+    // A mão que carrega fica um pouco para trás do olhar, tanto mais quanto pesa a peça.
+    let agora_olha = Vec2::new(jogador.guinada, jogador.arfagem);
+    let girou = Vec2::new(volta(corpo.olhava.x, agora_olha.x), agora_olha.y - corpo.olhava.y) / dt;
+    corpo.olhava = agora_olha;
+    let alisa = 1.0 - (-9.0 * dt).exp();
+    corpo.virada = corpo.virada + (girou.clamp_length_max(12.0) - corpo.virada) * alisa;
+    let atraso = atraso_da_mao(corpo.virada, jogador.carga);
+    // Consciência baixa: as mãos tremem.
+    let medo = ((30.0 - vida.consciencia) / 30.0).clamp(0.0, 1.0);
+    let tremor = Vec3::new((agora * 31.0).sin(), (agora * 37.0 + 1.0).sin(), (agora * 29.0 + 2.0).sin()) * 0.006 * medo;
+
+    // Parede em frente e gente a um braço: as mãos se recolhem ou se adiantam.
+    let rumo_do_olhar = jogador.frente();
+    let parede = colisao.raio_parede(jogador.em, rumo_do_olhar, 0.9).map(|p| p.distance(jogador.em));
+    let a_um_braco = gente.iter().filter(|g| g.translation.xz().distance_squared(jogador.em) < 0.95 * 0.95).count();
+    let folga = parede.map_or(1.0, |d| ((d - 0.30) / 0.45).clamp(0.0, 1.0));
+
+    let passo = (jogador.ciclo * std::f32::consts::TAU).sin() * 0.012 * jogador.rapidez.min(3.0);
+    let carrega = olhar.ponto(0.20 + atraso.x, -0.20 + passo + atraso.y, 0.22 + 0.14 * folga) + tremor;
+    let mut alvo: [Option<Vec3>; 2] = [None, maos.segura.map(|_| carrega)];
     let aperto = maos.segura.map_or(0.0, Item::aperto);
-    let mut fecho = aperto;
+    let mut fecho = aperto.max(if maos.segura.is_none() { 0.55 * corre } else { 0.0 });
+    let mut fecho_esquerdo = 0.12 + 0.5 * corre;
     // Para onde apontam os dedos e a palma de cada mão. Quem segura mostra a peça: dedos
     // para a frente e para cima, palma virada para dentro (ou para cima, se a peça é de pousar).
     let pousada = maos.segura.is_some_and(|i| i.aperto() < 0.6);
     let segurando = if pousada { (olhar.rumo(-0.25, 0.30, 0.9), olhar.rumo(-0.45, 0.9, -0.2)) } else { (olhar.rumo(-0.20, 0.45, 0.85), olhar.rumo(-0.95, 0.25, -0.1)) };
     let mut vira: [(Vec3, Vec3); 2] = [segurando; 2];
+    if !maos.ocupadas(agora) {
+        match descanso(parede, a_um_braco, corpo.quieto, livres, parado) {
+            Descanso::Soltas => {}
+            Descanso::Parede(d) => {
+                // A palma esquerda na parede, à altura do ombro.
+                alvo[0] = Some(direto.olho + olhar.direita * -0.24 + Vec3::Y * -0.30 + Quat::from_rotation_y(virada) * Vec3::Z * (d - 0.05).clamp(0.2, 0.55) + tremor);
+                vira[0] = (Vec3::Y + olhar.direita * 0.2, Quat::from_rotation_y(virada) * Vec3::Z);
+                fecho_esquerdo = 0.05;
+            }
+            Descanso::Aperto => {
+                // Mão aberta à frente do peito, abrindo caminho.
+                alvo[0] = Some(olhar.ponto(-0.14, -0.33, 0.30) + tremor);
+                vira[0] = (olhar.rumo(0.25, 0.9, 0.3), olhar.rumo(0.0, -0.1, 1.0));
+                fecho_esquerdo = 0.1;
+            }
+            Descanso::Esfregar(t) => {
+                // As duas se encontram à frente da barriga; a direita corre sobre a esquerda.
+                let entra = vai_e_volta(t, 0.2, 0.8);
+                let roda = (t * 9.0 * std::f32::consts::TAU).sin() * 0.025;
+                for (s, lado) in [(0, -1.0), (1, 1.0)] {
+                    let de = esqueleto.punho(&pose, s);
+                    let junto = olhar.ponto(lado * 0.045, -0.36 + lado * roda * 0.4, 0.27 + lado * roda);
+                    alvo[s] = Some(de.lerp(junto, entra) + tremor);
+                    vira[s] = (olhar.rumo(-lado * 0.75, 0.25, 0.6), olhar.rumo(-lado, -0.1, 0.0));
+                }
+                (fecho, fecho_esquerdo) = (0.3, 0.3);
+            }
+        }
+    }
     if let Some((gesto, t)) = maos.fase(agora) {
         let descanso = alvo[1].unwrap_or_else(|| esqueleto.punho(&pose, 1));
         match gesto {
@@ -543,7 +662,7 @@ fn viver(
     // Os dedos da mão direita fecham em volta do que se segura; os da esquerda ficam soltos.
     corpo.fecho += (fecho - corpo.fecho) * (1.0 - (-18.0 * dt).exp());
     for (s, dedos) in corpo.dedos.iter().enumerate() {
-        let aperto = if s == 1 { corpo.fecho } else { 0.12 };
+        let aperto = if s == 1 { corpo.fecho } else { fecho_esquerdo };
         for dedo in dedos {
             let angulo = if dedo.polegar { 0.35 * aperto } else { 0.15 + 0.85 * aperto };
             if let Ok(mut osso) = ossos.get_mut(dedo.junta) {
@@ -579,6 +698,32 @@ mod testes {
         assert!((t - 0.5).abs() < 0.01);
         assert!(!maos.ocupadas(11.4), "o gesto acaba sozinho");
         assert!(vai_e_volta(0.0, 0.3, 0.7) < 0.01 && vai_e_volta(0.5, 0.3, 0.7) > 0.99 && vai_e_volta(1.0, 0.3, 0.7) < 0.01);
+    }
+
+    #[test]
+    fn a_mao_atrasa_mais_com_o_machado_que_com_a_maca() {
+        let virando = Vec2::new(6.0, 0.0);
+        let (maca, machado) = (atraso_da_mao(virando, Item::Maca.massa()).length(), atraso_da_mao(virando, Item::Machado.massa()).length());
+        assert!((0.015..0.025).contains(&maca) && (0.06..0.075).contains(&machado), "{maca} e {machado}");
+        assert_eq!(atraso_da_mao(Vec2::ZERO, 1.6), Vec2::ZERO);
+        // O gesto pesado demora mais.
+        let golpe = |item| {
+            let mut maos = Maos { segura: item, ..default() };
+            maos.gesticular(Gesto::Golpe, 0.0);
+            maos.fase(0.3).unwrap().1
+        };
+        assert!(golpe(Some(Item::Machado)) < golpe(Some(Item::Maca)));
+    }
+
+    #[test]
+    fn as_maos_descansam_conforme_o_lugar() {
+        assert_eq!(descanso(None, 0, 3.0, true, true), Descanso::Soltas);
+        assert_eq!(descanso(Some(0.4), 5, 0.0, true, true), Descanso::Parede(0.4), "a parede vem antes da gente");
+        assert_eq!(descanso(Some(0.4), 0, 0.0, true, false), Descanso::Soltas, "andando, ninguém se apoia");
+        assert_eq!(descanso(None, 3, 0.0, false, false), Descanso::Aperto);
+        assert!(matches!(descanso(None, 0, 11.0, true, true), Descanso::Esfregar(t) if t > 0.3 && t < 0.5));
+        assert_eq!(descanso(None, 0, 11.0, false, true), Descanso::Soltas, "com a mão ocupada não se esfrega");
+        assert_eq!(descanso(None, 0, 14.0, true, true), Descanso::Soltas, "o gesto acaba");
     }
 
     #[test]

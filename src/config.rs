@@ -23,7 +23,9 @@ Uso: crime-e-castigo [opções]
   --aqui X,Z,G    começa nesse ponto do mapa, virado G graus (0 olha para -Z, 90 para -X)
   --toques LISTA  aperta botões sozinho: instante:botão separados por vírgula, com os botões
                   e, q, f, usar, atirar, guardar, tab, cima, baixo, mapa, hora, proximo,
-                  anterior e 1 a 7 (ex.: 4:e,6.5:2)
+                  anterior e 1 a 7 (ex.: 4:e,6.5:2). Com *segundos o botão fica apertado
+                  (3:guardar*1.5); w, a, s, d, correr e devagar andam (2:w*4), e
+                  gira<graus> e mira<graus> viram o olhar nesse tempo (5:gira90*1)
   --mira G        começa olhando G graus para cima (negativo: para baixo)
   --mao PECA      começa com uma peça na mão: maca, pao, repolho, garrafa, pedra,
                   machado, moeda ou peixe
@@ -164,7 +166,13 @@ impl Config {
                     c.aqui = Some((Vec2::new(x, z), graus));
                 }
                 "--toques" => {
-                    let conhecido = |botao: &str| Acao::do_roteiro(botao).is_some() || matches!(botao.parse::<usize>(), Ok(1..=7));
+                    let conhecido = |botao: &str| {
+                        let (nome, dura) = botao.split_once('*').map_or((botao, None), |(n, d)| (n, Some(d)));
+                        let angulo = |prefixo: &str| nome.strip_prefix(prefixo).is_some_and(|g| g.parse::<f32>().is_ok());
+                        let segurado = matches!(nome, "w" | "a" | "s" | "d" | "correr" | "devagar") || angulo("gira") || angulo("mira");
+                        dura.is_none_or(|d| d.parse::<f32>().is_ok_and(|d| d > 0.0))
+                            && (Acao::do_roteiro(nome).is_some() || (dura.is_none() && matches!(nome.parse::<usize>(), Ok(1..=7))) || (dura.is_some() && segurado))
+                    };
                     for item in args.next().ok_or("--toques precisa de instante:botão")?.split(',') {
                         let toque = item.split_once(':').and_then(|(quando, botao)| Some((quando.parse().ok()?, botao.to_string()))).filter(|(_, b)| conhecido(b));
                         c.toques.push(toque.ok_or(format!("--toques: não entendi {item}"))?);
@@ -192,6 +200,11 @@ impl Config {
     }
 
     /// Nestes modos a câmera anda sozinha e o jogador não controla nada.
+    /// Ninguém na cadeira: o mouse fica solto e a pausa não existe.
+    pub fn roteirizado(&self) -> bool {
+        self.automatico() || !self.retratos.is_empty() || !self.toques.is_empty()
+    }
+
     pub fn automatico(&self) -> bool {
         self.bench || self.fotos || self.lugares || !self.ver.is_empty()
     }

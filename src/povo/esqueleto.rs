@@ -117,6 +117,8 @@ pub struct Animo {
     pub aceno: f32,
     /// Vai sentado (o cocheiro na boleia); `rapidez` e `ciclo` são os do coche.
     pub sentado: bool,
+    /// Marca passo sem sair do lugar, de 0 a 1: os pés sobem e não avançam.
+    pub no_lugar: f32,
 }
 
 fn limpo(nome: &str) -> String {
@@ -197,6 +199,11 @@ pub fn pisada(u: f32, passada: f32, apoio: f32, erguer: f32, impulso: f32, pe: f
         let alto = pe * impulso.sin() * (1.0 - suave(0.0, 0.5, s)) + erguer * (PI * s).sin().powi(2);
         (z, alto, mistura(impulso, -CHEGADA, suave(0.0, 0.7, s)))
     }
+}
+
+/// Quanto avança num ciclo completo (dois passos) quem tem essa perna e vai a essa rapidez.
+pub fn passada_de(perna: f32, rapidez: f32) -> f32 {
+    perna * (0.9 + 1.55 * rapidez / (9.81 * perna).sqrt())
 }
 
 /// Pendurado para baixo, aberto `abre` para fora e levado `frente` para diante.
@@ -431,8 +438,12 @@ impl Esqueleto {
 
     /// Quanto o corpo avança num ciclo completo (dois passos) a essa rapidez.
     pub fn passada(&self, rapidez: f32) -> f32 {
-        let perna = self.perna();
-        perna * (0.9 + 1.55 * rapidez / (9.81 * perna).sqrt())
+        passada_de(self.perna(), rapidez)
+    }
+
+    /// Comprimento médio das pernas, do quadril ao tornozelo.
+    pub fn comprimento_da_perna(&self) -> f32 {
+        self.perna()
     }
 
     /// Altura do assento acima da sola dos pés para quem senta com as canelas a prumo.
@@ -509,7 +520,7 @@ impl Esqueleto {
             let u = (a.ciclo + 0.5 * s as f32).rem_euclid(1.0);
             let (z, y, inclina) = pisada(u, passada, apoio, perna * (0.075 + 0.17 * corre), 0.95, self.pe);
             let r = self.tornozelo[s];
-            tornozelo[s] = Vec3::new(r.x * mistura(1.0, 0.74, anda), r.y + y * anda, r.z + z * anda);
+            tornozelo[s] = Vec3::new(r.x * mistura(1.0, 0.74, anda), r.y + y * anda.max(0.8 * a.no_lugar), r.z + z * anda);
             let abre = Quat::from_rotation_y(lado * 0.07 * anda);
             pe[s] = abre * Quat::from_rotation_x(inclina * anda);
             // Quando o calcanhar sobe, os dedos continuam deitados no chão.
