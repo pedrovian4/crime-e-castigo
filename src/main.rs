@@ -62,7 +62,7 @@ fn main() -> AppExit {
             medicao::plugin,
         ))
         .add_plugins((povo::corpos::plugin, atmosfera::clima::plugin, atmosfera::chuva::plugin, atmosfera::fumaca::plugin, jogo::eu::plugin, jogo::coisas::plugin, povo::cavalos::plugin, povo::caes::plugin, jogo::conversa::plugin, povo::elenco::plugin, diario::plugin, jogo::salvar::plugin))
-        .add_plugins((interface::opcoes::plugin, jogo::impacto::plugin, interface::bilhete::plugin))
+        .add_plugins((interface::opcoes::plugin, jogo::impacto::plugin, interface::bilhete::plugin, jogo::furto::plugin))
         .run()
 }
 

@@ -115,7 +115,8 @@ pub enum Volume {
 pub fn volume(item: Item) -> Volume {
     match item {
         Item::Moeda => Volume::Bolso(0),
-        Item::Laco => Volume::Bolso(1),
+        Item::Laco | Item::Lenco => Volume::Bolso(1),
+        Item::Tabaqueira => Volume::Bolso(2),
         Item::Relogio | Item::Maca => Volume::Bolso(2),
         Item::Pao | Item::Pedra | Item::Peixe => Volume::Bolso(4),
         Item::Garrafa => Volume::Bolso(6),
@@ -126,7 +127,7 @@ pub fn volume(item: Item) -> Volume {
 
 /// Coisa chata, que entra no bolso de dentro.
 fn chata(item: Item) -> bool {
-    matches!(item, Item::Relogio | Item::Moeda | Item::Laco)
+    matches!(item, Item::Relogio | Item::Moeda | Item::Laco | Item::Lenco | Item::Tabaqueira)
 }
 
 /// O que a peça carrega da sua história.

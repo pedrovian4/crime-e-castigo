@@ -145,6 +145,10 @@ pub struct Jogador {
     ofegante: bool,
     /// Quanto o passo balança a câmera, de 0 a 1 (vem das opções).
     pub balanco: f32,
+    /// Seguro pelo pulso: não sai do lugar.
+    pub preso: bool,
+    /// Com a mão no bolso de alguém, o passo se ajusta ao dela (m/s). Vale por um quadro.
+    pub acompanha: Option<f32>,
     /// Onde os pés estão. A câmera fica a um palmo disto, não em cima.
     pub em: Vec2,
     /// Para onde o corpo aponta; o olhar é a `guinada`.
@@ -373,10 +377,14 @@ fn mover(
         sons.write(Som::aqui("folego", 0.15 + 0.75 * (0.55 - jogador.folego)));
     }
     let corrida = if jogador.ofegante { TROTE } else { CORRENDO };
-    let maxima = if intencao.correr { corrida * (1.0 - jogador.estorvo) } else if intencao.devagar { PASSEANDO } else { ANDANDO } * saude;
+    let mut maxima = if intencao.correr { corrida * (1.0 - jogador.estorvo) } else if intencao.devagar { PASSEANDO } else { ANDANDO } * saude;
+    if let Some(dela) = jogador.acompanha.take() {
+        maxima += (dela.min(maxima) - maxima) * 0.8;
+    }
+    let anda = if jogador.preso { Vec2::ZERO } else { intencao.mover };
     // Bêbado, o rumo escorrega uns graus para um lado e para o outro, devagar.
     let deriva = Vec2::from_angle(0.105 * (tempo.elapsed_secs() * 0.7).sin() * (vida.embriaguez / 60.0).min(1.0));
-    let alvo = deriva.rotate(frente * intencao.mover.y + direita * intencao.mover.x) * maxima;
+    let alvo = deriva.rotate(frente * anda.y + direita * anda.x) * maxima;
     // Exponencial: mesma sensação em qualquer taxa de quadros. O peso está na rampa, não na espera.
     let peso = rampa(jogador.velocidade, alvo, intencao.correr, saude < 1.0);
     jogador.velocidade = alvo + (jogador.velocidade - alvo) * (-peso * dt).exp();

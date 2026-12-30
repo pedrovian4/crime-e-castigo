@@ -146,6 +146,8 @@ pub struct Vida {
     /// Horas que a história fez passar de uma vez (a febre) e que o corpo não paga.
     pub pular: f32,
     pub vida_numero: u32,
+    /// Furtos limpos nesta vida: depois do quinto ele para de comentar.
+    pub furtos: u32,
 }
 
 impl Default for Vida {
@@ -173,6 +175,7 @@ impl Default for Vida {
             graus: 20.0,
             pular: 0.0,
             vida_numero: 1,
+            furtos: 0,
         }
     }
 }
@@ -476,11 +479,16 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                (|mut dicas: ResMut<Dicas>| *dicas = Dicas::default()).after(MoverJogador).before(Fase::Historia),
+                limpar_dicas.after(MoverJogador).before(Fase::Historia),
                 agir.in_set(Fase::Lugares),
                 (viver, sentir, recomecar).chain().after(Fase::Bichos),
             ),
         );
+}
+
+/// Cada quadro começa sem dono para os botões: quem preencher primeiro fica com ele.
+pub fn limpar_dicas(mut dicas: ResMut<Dicas>) {
+    *dicas = Dicas::default();
 }
 
 fn marcar(mapa: Res<Mapa>, mut pontos: ResMut<Pontos>) {

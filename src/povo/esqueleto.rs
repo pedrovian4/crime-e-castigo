@@ -119,6 +119,8 @@ pub struct Animo {
     pub sentado: bool,
     /// Marca passo sem sair do lugar, de 0 a 1: os pés sobem e não avançam.
     pub no_lugar: f32,
+    /// A mão direita vai conferir o bolso do casaco, de 0 a 1.
+    pub bolso: f32,
 }
 
 fn limpo(nome: &str) -> String {
@@ -590,6 +592,14 @@ impl Esqueleto {
         let avesso = pose.peito.inverse();
         pose.braco[s] = avesso * braco;
         pose.antebraco[s] = avesso * antebraco;
+    }
+
+    /// Leva a mão direita ao bolso do casaco, como quem confere se ainda está tudo lá.
+    pub fn mao_ao_bolso(&self, pose: &mut Pose, peso: f32) {
+        let alcance = self.braco[1] + self.antebraco[1];
+        let bolso = self.ombro[1] + pose.desloca + Vec3::new(self.ombro[1].x.signum() * -0.03, -alcance * 0.72, -0.10);
+        let alvo = self.punho(pose, 1).lerp(bolso, peso);
+        self.alcancar(pose, 1, alvo);
     }
 
     /// Estende um braço mostrando um rumo (no referencial do modelo). `peso` vai de 0, braço

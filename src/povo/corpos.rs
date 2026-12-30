@@ -546,6 +546,9 @@ type Juntas<'w, 's, 'a> = Query<'w, 's, &'a mut Transform, (With<Junta>, Without
 pub fn posar<F: QueryFilter>(esqueleto: &Esqueleto, animo: &Animo, aponta: Option<(Vec3, f32)>, do_corpo: &[Entity], juntas: &mut Query<&mut Transform, F>) {
     let mut locais = [Quat::IDENTITY; MAX_ELOS];
     let mut pose = esqueleto.postura(animo);
+    if animo.bolso > 0.0 {
+        esqueleto.mao_ao_bolso(&mut pose, animo.bolso);
+    }
     if let Some((rumo, peso)) = aponta {
         esqueleto.apontar(&mut pose, rumo, peso);
     }
@@ -684,10 +687,11 @@ fn animar(
             semente: postura.semente,
             tonto: postura.tonto,
             falando,
-            olhar: cabeca.x,
+            // Quem sente a mão no bolso vira a cabeça para o lado dele: pouco, depois mais.
+            olhar: cabeca.x - if pessoa.sente >= 0.75 { 1.0 } else if pessoa.sente >= 0.3 { 0.5 } else { 0.0 },
             aceno: aceno - cabeca.y,
             sentado: false,
-            no_lugar: 0.0,
+            no_lugar: 0.0, bolso: ((pessoa.sente - 0.75) / 0.15).clamp(0.0, 1.0),
         };
         // Quem ensina o caminho estende o braço para lá: sobe em três décimos, desce no fim.
         let aponta = pessoa.aponta.filter(|&(_, desde, ate)| agora >= desde && agora < ate).map(|(rumo, desde, ate)| {
@@ -725,7 +729,7 @@ fn animar(
             olhar: cabeca.x,
             aceno: if falando { (agora * 6.0 + semente).sin() * 0.05 } else { 0.0 } - cabeca.y,
             sentado: true,
-            no_lugar: 0.0,
+            no_lugar: 0.0, bolso: 0.0,
         };
         posar(esqueleto, &animo, None, &corpo.juntas, &mut juntas);
     }

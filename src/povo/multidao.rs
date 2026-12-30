@@ -18,6 +18,7 @@ use crate::{
     jogo::jogador::Jogador,
     atmosfera::clima::Tempo,
     atmosfera::luz::Atmosfera,
+    jogo::furto::olhar_do_feirante,
     mundo::mapa::{Colisao, Mapa, Sorte},
     mundo::marcos::Postos,
     jogo::conversa::Conversa,
@@ -89,6 +90,14 @@ pub struct Pessoa {
     pub aponta: Option<(Vec2, f32, f32)>,
     /// Já deu o que tinha para dar: esmola pedida, carteira batida.
     pub(crate) limpo: bool,
+    /// O quanto sente uma mão no bolso, de 0 a 1 (`furto.rs`). O corpo mostra.
+    pub sente: f32,
+    /// Já ouviu um "caiu, senhora": não cai duas vezes.
+    pub(crate) enganado: bool,
+    /// A frente da banca, para quem vende.
+    pub(crate) vitrine: Vec2,
+    /// Até quando olha para um barulho em vez de olhar a banca.
+    pub(crate) distraido: f32,
 }
 
 /// O que o corpo precisa saber para se mexer.
@@ -260,6 +269,10 @@ fn povoar(
         porte: sorte.entre(0.95, 1.05),
         aponta: None,
         limpo: false,
+        sente: 0.0,
+        enganado: false,
+        vitrine: Vec2::ZERO,
+        distraido: 0.0,
         voz: voz_de(tipo, &mut sorte),
         de: 0,
         para: 0,
@@ -318,7 +331,7 @@ fn povoar(
     for (k, &(lugar, frente)) in postos.0.iter().enumerate() {
         let figurino = vendem[sorteio.ate(vendem.len())];
         let mut p = nova(figurino.tipo, Sorte::nova(k as u64 + 9000));
-        (p.estado, p.base, p.casa, p.foco) = (Estado::Posto, Estado::Posto, lugar, lugar + frente);
+        (p.estado, p.base, p.casa, p.foco, p.vitrine) = (Estado::Posto, Estado::Posto, lugar, lugar + frente, frente);
         p.de = k as u32;
         rodas.feirantes.push(vestir(&mut commands, figurino, &materiais.liso, p, lugar));
     }
@@ -329,7 +342,7 @@ fn mover(
     mapa: Res<Mapa>,
     colisao: Res<Colisao>,
     atmosfera: Res<Atmosfera>,
-    jogador: Single<&Transform, With<Jogador>>,
+    busca: Res<crate::jogo::furto::Busca>,
     mut gente: Query<(&mut Pessoa, &mut Transform), Without<Jogador>>,
 ) {
     let _t = cronometrar(Trecho::Multidao);
@@ -339,8 +352,15 @@ fn mover(
     }
     // Na chuva todo mundo aperta o passo; no calor parado, arrasta.
     let pressa = if atmosfera.pressa > 0.0 { atmosfera.pressa } else { 1.0 };
-    let alvo_do_guarda = jogador.translation.xz();
+    // O guarda vai aonde viu o jogador por último, não aonde ele está.
+    let alvo_do_guarda = busca.visto_em;
+    let agora = tempo.elapsed_secs();
     gente.par_iter_mut().for_each(|(mut p, mut transform)| {
+        if p.sente > 0.0 {
+            p.sente = (p.sente - 0.08 * dt).max(0.0);
+        }
+        // Quem sente a mão no bolso encurta o passo: é acompanhar ou largar.
+        let cisma = if p.sente >= 0.5 { 0.55 } else { 1.0 };
         let aqui = transform.translation.xz();
         let mut novo = aqui;
         let mut olhar = None;
@@ -350,7 +370,7 @@ fn mover(
             (d > folga.max(rapidez * dt)).then(|| aqui + falta / d * rapidez * dt)
         };
         match p.estado {
-            Estado::Andando => match ir(mapa.nos[p.para as usize] + p.desvio, p.velocidade * pressa, 0.05) {
+            Estado::Andando => match ir(mapa.nos[p.para as usize] + p.desvio, p.velocidade * pressa * cisma, 0.05) {
                 Some(passo) => novo = passo,
                 None => {
                     let (em, veio_de) = (p.para, p.de);
@@ -362,7 +382,7 @@ fn mover(
                 Some(passo) => novo = colisao.resolver(passo, RAIO),
                 None => {
                     p.estado = p.base;
-                    p.foco = if p.base == Estado::Posto { p.foco } else { p.casa + (p.foco - p.casa).normalize_or_zero() * 0.72 };
+                    p.foco = if p.base == Estado::Posto { p.casa + p.vitrine } else { p.casa + (p.foco - p.casa).normalize_or_zero() * 0.72 };
                 }
             },
             Estado::Advertindo => match ir(alvo_do_guarda, 2.9, 1.6) {
@@ -374,6 +394,8 @@ fn mover(
                 novo = colisao.resolver(aqui + p.impulso * dt, RAIO);
                 p.impulso *= (-5.0 * dt).exp();
             }
+            // O feirante olha para algum lugar, e vê-se para onde: vigia, arruma, conta o dinheiro.
+            Estado::Posto if agora >= p.distraido && p.vitrine != Vec2::ZERO => olhar = Some(olhar_do_feirante(p.vitrine, agora, p.semente)),
             Estado::Roda | Estado::Posto | Estado::Atendendo => olhar = Some(p.foco - aqui),
         }
         let andou = novo.distance(aqui);
@@ -635,6 +657,10 @@ fn alarmar(
     }
     for susto in sustos.read() {
         for (_, mut p, t) in &mut gente {
+            // O feirante não larga a banca, mas olha: são três segundos sem ninguém vigiando.
+            if p.estado == Estado::Posto && !p.recolhido && t.translation.distance_squared(susto.em) <= susto.raio * susto.raio {
+                (p.distraido, p.foco) = (agora + 3.0, susto.em.xz());
+            }
             if p.recolhido || !matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Voltando) || t.translation.distance_squared(susto.em) > susto.raio * susto.raio {
                 continue;
             }

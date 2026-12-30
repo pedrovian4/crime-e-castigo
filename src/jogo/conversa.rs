@@ -6,6 +6,7 @@
 use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
+    jogo::furto::MaoAlheia,
     interface::carta::Carta,
     interface::entrada::{Acao, Intencao, LerEntrada, Navegacao, menu_escrito},
     jogo::eu::{Gesto, Item, Maos},
@@ -70,8 +71,6 @@ pub struct Conversa {
     assunto: usize,
     /// Empurrão marcado: em quem, e quando as mãos chegam.
     tranco: Option<(Entity, f32)>,
-    /// Mão no bolso alheio: de quem, e quando.
-    carteira: Option<(Entity, f32)>,
 }
 
 impl Conversa {
@@ -118,7 +117,7 @@ struct Recados<'w> {
 pub fn plugin(app: &mut App) {
     app.init_resource::<Conversa>()
         .add_systems(Update, capturar.after(LerEntrada).before(Fase::Historia))
-        .add_systems(Update, (conduzir, abordar).chain().in_set(Fase::Gente).after(crate::povo::multidao::contato));
+        .add_systems(Update, (conduzir, abordar, crate::jogo::furto::conduzir).chain().in_set(Fase::Gente).after(crate::povo::multidao::contato));
 }
 
 /// Com o menu aberto, os botões são da conversa: nada mais no jogo os vê.
@@ -389,13 +388,13 @@ fn abordar(
     mut vida: ResMut<Vida>,
     mut maos: ResMut<Maos>,
     mut conversa: ResMut<Conversa>,
-    mut historia: ResMut<Historia>,
     jogador: Single<&Transform, With<Jogador>>,
     mut gente: Query<(Entity, &mut Pessoa, &Transform), Without<Jogador>>,
+    mut mao: ResMut<MaoAlheia>,
     mut recados: Recados,
     mut sorte: Local<Option<Sorte>>,
 ) {
-    let Recados { sons, falar, flagrantes, empurroes, impactos, notas } = &mut recados;
+    let Recados { sons, falar, flagrantes, impactos, notas, .. } = &mut recados;
     let agora = tempo.elapsed_secs();
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(vida.vida_numero as u64 * 131 + 3));
     let aqui = jogador.translation.xz();
@@ -431,61 +430,7 @@ fn abordar(
             }
         }
     }
-    // A mão saiu do bolso alheio: com alguma coisa, ou pega no ato.
-    if let Some((alvo, _)) = conversa.carteira.filter(|&(_, quando)| agora >= quando) {
-        conversa.carteira = None;
-        if let Ok((_, mut p, t)) = gente.get_mut(alvo) {
-            let cabeca = t.translation + Vec3::Y * 1.6;
-            p.limpo = true;
-            let chance = match p.tipo {
-                Tipo::Guarda => 0,
-                Tipo::Menino => 40,
-                Tipo::Senhora | Tipo::Mercador => 50,
-                Tipo::Mulher => 55,
-                Tipo::Estudante | Tipo::Operario => 60,
-                Tipo::Velho => 75,
-            } + if p.base == Estado::Roda { 15 } else { 0 }
-                - (vida.embriaguez * 0.4) as i32;
-            if (sorte.ate(100) as i32) < chance {
-                let saque = match p.tipo {
-                    Tipo::Senhora => 8 + sorte.ate(28),
-                    Tipo::Mercador => 6 + sorte.ate(23),
-                    Tipo::Mulher => 1 + sorte.ate(9),
-                    Tipo::Operario => 1 + sorte.ate(7),
-                    Tipo::Estudante => sorte.ate(5),
-                    Tipo::Velho => sorte.ate(4),
-                    Tipo::Menino | Tipo::Guarda => 0,
-                } as i32;
-                vida.copeques += saque;
-                vida.pesar(if matches!(p.tipo, Tipo::Velho | Tipo::Mulher | Tipo::Menino) { -5.0 } else { -3.0 });
-                historia.pensamentos.push_back(if saque > 0 {
-                    sons.write(Som::aqui("moedas", 0.4));
-                    format!("{} no bolso. A mão nem tremeu. Devia ter tremido.", dinheiro(saque))
-                } else {
-                    "Bolso vazio. Roubei um pobre e nem isso consegui.".into()
-                });
-            } else {
-                falar.write(p.diz(t.translation, Falas::uma(&falas.carteira, sorte)));
-                sons.write(Som::em(if p.tipo.mulher() { "ai_m" } else { "grito_h" }, cabeca, 1.0));
-                p.gesto = agora + 3.0;
-                p.reagir(Estado::Atendendo, agora + 4.0, aqui);
-                flagrantes.write(Flagrante { em: aqui, gravidade: 20.0 });
-                vida.pesar(-2.0);
-                match p.tipo {
-                    Tipo::Operario => {
-                        empurroes.write(Empurrao((aqui - t.translation.xz()).normalize_or_zero() * 6.5));
-                    }
-                    Tipo::Guarda => {
-                        vida.advertencias += 2;
-                        vida.calor = (vida.calor + 25.0).min(100.0);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    if fim.0.is_some() || conversa.aberta() || maos.ocupadas(agora) {
+    if fim.0.is_some() || conversa.aberta() || maos.ocupadas(agora) || mao.ocupada() {
         return;
     }
     // Quem está ao alcance dos braços.
@@ -509,13 +454,12 @@ fn abordar(
     // De costas, distraído, de bolso ao alcance.
     let de_costas = t.forward().xz().normalize_or_zero().dot(ate.normalize_or_zero()) > 0.45;
     let distraido = matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Posto);
-    if de_costas && distraido && !p.limpo && ate.length() < 1.35 && maos.segura.is_none() && dicas.q.is_none() {
-        dicas.q = Some("Bater a carteira".into());
+    if de_costas && distraido && !p.limpo && ate.length() < 1.3 && maos.segura.is_none() && dicas.q.is_none() {
+        dicas.q = Some("Segurar: a mão no bolso".into());
         if intencao.alternativa {
             intencao.alternativa = false;
-            maos.gesticular(Gesto::Pegar(t.translation + Vec3::Y * 0.95), agora);
-            notas.write(crate::diario::Nota::Agiu("bateu carteira"));
-            conversa.carteira = Some((alvo, agora + 0.3));
+            notas.write(crate::diario::Nota::Agiu("pôs a mão no bolso"));
+            mao.comecar(alvo, p, t.translation.xz(), t.forward().xz().normalize_or_zero() * p.passo);
         }
     }
 }

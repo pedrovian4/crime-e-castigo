@@ -41,11 +41,16 @@ pub enum Item {
     Lebre,
     /// O laço de crina, para lebre.
     Laco,
+    /// Lenço de bolso alheio.
+    Lenco,
+    /// Caixinha de rapé, de quem tem com que comprá-lo.
+    Tabaqueira,
 }
 
 impl Item {
-    pub const TODOS: [Item; 11] = [
+    pub const TODOS: [Item; 13] = [
         Item::Maca, Item::Pao, Item::Repolho, Item::Garrafa, Item::Pedra, Item::Machado, Item::Moeda, Item::Peixe, Item::Relogio, Item::Lebre, Item::Laco,
+        Item::Lenco, Item::Tabaqueira,
     ];
 
     pub fn nome(self) -> &'static str {
@@ -61,6 +66,8 @@ impl Item {
             Item::Relogio => "o relógio",
             Item::Lebre => "a lebre",
             Item::Laco => "o laço",
+            Item::Lenco => "o lenço",
+            Item::Tabaqueira => "a tabaqueira",
         }
     }
 
@@ -79,6 +86,8 @@ impl Item {
             Item::Relogio => "O relógio do pai. Prata gasta, um globo gravado na tampa. Por dentro, as iniciais dele.",
             Item::Lebre => "Ainda quente. Vinte e cinco copeques na Siénnaia.",
             Item::Laco => "Crina trançada, um nó corrediço. Fiz no escuro, de cabeça.",
+            Item::Lenco => "Um lenço de cambraia, com um monograma bordado. Cheira a alfazema.",
+            Item::Tabaqueira => "Uma tabaqueira de chifre, com aro de prata. Ainda tem rapé.",
         };
         match (marcas.furtada, marcas.molhada) {
             (true, _) => format!("{frase} Não é meu."),
@@ -114,7 +123,8 @@ impl Item {
             Item::Machado => 1.6,
             Item::Relogio => 0.12,
             Item::Lebre => 2.2,
-            Item::Laco => 0.03,
+            Item::Laco | Item::Lenco => 0.03,
+            Item::Tabaqueira => 0.09,
         }
     }
 
@@ -129,7 +139,8 @@ impl Item {
             Item::Machado => 0.02,
             Item::Moeda => 0.004,
             Item::Peixe => 0.04,
-            Item::Relogio | Item::Laco => 0.008,
+            Item::Relogio | Item::Laco | Item::Lenco => 0.008,
+            Item::Tabaqueira => 0.012,
             Item::Lebre => 0.07,
         }
     }
@@ -159,7 +170,8 @@ impl Item {
             Item::Relogio => Transform::from_xyz(0.022, 0.03, 0.01).with_rotation(Quat::from_rotation_z(PI * 0.5)),
             // Pelas patas de trás, o corpo pendurado.
             Item::Lebre => Transform::from_xyz(0.015, -0.02, 0.0),
-            Item::Laco => Transform::from_xyz(0.02, 0.0, 0.0).with_rotation(Quat::from_rotation_z(PI * 0.5)),
+            Item::Laco | Item::Lenco => Transform::from_xyz(0.02, 0.0, 0.0).with_rotation(Quat::from_rotation_z(PI * 0.5)),
+            Item::Tabaqueira => Transform::from_xyz(0.022, 0.03, 0.01).with_rotation(Quat::from_rotation_z(PI * 0.5)),
         }
     }
 
@@ -171,8 +183,8 @@ impl Item {
             Item::Maca | Item::Pedra => 0.52,
             Item::Pao => 0.42,
             Item::Repolho => 0.22,
-            Item::Relogio => 0.6,
-            Item::Lebre | Item::Laco => 0.9,
+            Item::Relogio | Item::Tabaqueira => 0.6,
+            Item::Lebre | Item::Laco | Item::Lenco => 0.9,
             Item::Moeda => 0.85,
         }
     }
@@ -229,6 +241,16 @@ impl Item {
                     peca(&mut c, &m.cubo, Vec3::new(a.cos() * 0.04, 0.0, a.sin() * 0.04), Vec3::new(0.027, 0.005, 0.005), Quat::from_rotation_y(-a + PI * 0.5), crina);
                 }
                 peca(&mut c, &m.cubo, Vec3::new(0.06, 0.0, 0.0), Vec3::new(0.05, 0.004, 0.004), reto, crina);
+            }
+            Item::Lenco => {
+                // Dobrado em quatro, com uma ponta solta.
+                let pano = cor(0.86, 0.84, 0.78);
+                peca(&mut c, &m.cubo, Vec3::new(0.0, -0.004, 0.0), Vec3::new(0.085, 0.008, 0.085), reto, pano);
+                peca(&mut c, &m.cubo, Vec3::new(0.03, 0.002, 0.03), Vec3::new(0.05, 0.004, 0.05), Quat::from_rotation_y(0.5), cor(0.80, 0.78, 0.72));
+            }
+            Item::Tabaqueira => {
+                peca(&mut c, &m.cilindro, Vec3::new(0.0, -0.011, 0.0), Vec3::new(0.052, 0.022, 0.040), reto, cor(0.20, 0.15, 0.10));
+                peca(&mut c, &m.cilindro, Vec3::new(0.0, 0.008, 0.0), Vec3::new(0.055, 0.004, 0.043), reto, cor(0.66, 0.66, 0.62));
             }
         }
         c.malha()
@@ -297,6 +319,8 @@ pub struct Maos {
     pausa: f32,
     /// De 0 a 1, o quanto a mão esquerda ergue o bilhete do caminho.
     pub bilhete: f32,
+    /// A direita no bolso alheio: onde ele está, quanto ela entrou e quanto já chegou lá (0 a 1).
+    pub furta: Option<(Vec3, f32, f32)>,
 }
 
 /// O que os botões pedem com o casaco aberto.
@@ -715,6 +739,17 @@ fn viver(
             vira[1] = (direto.rumo(-0.2, 0.5, 0.8), direto.rumo(-0.3, -0.8, 0.3));
             fecho = 0.25;
         }
+    } else if let Some((ponto, fundo, chegada)) = maos.furta {
+        // Do mundo para o referencial do modelo, que olha para +Z.
+        let no_corpo = lugar.rotation.inverse() * (ponto - lugar.translation);
+        let no_modelo = Vec3::new(-no_corpo.x, no_corpo.y, -no_corpo.z);
+        let ate_la = (no_modelo - direto.olho).normalize_or(Vec3::Z);
+        // O punho para a um palmo do bolso; são os dedos que entram, devagar.
+        let ate = no_modelo - ate_la * (0.13 - 0.11 * fundo);
+        let de = esqueleto.punho(&pose, 1);
+        alvo[1] = Some(de.lerp(ate, amaciar(chegada)) + tremor * (1.0 + 2.0 * fundo));
+        vira[1] = (ate_la + Vec3::Y * 0.15, Vec3::NEG_Y + ate_la * 0.4);
+        fecho = 0.12 + 0.5 * fundo;
     } else if maos.bilhete > 0.02 {
         // A esquerda ergue o bilhete à altura do peito, virado para os olhos.
         let solta = esqueleto.punho(&pose, 0);

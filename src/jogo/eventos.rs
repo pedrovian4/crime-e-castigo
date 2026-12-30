@@ -725,7 +725,10 @@ fn avancar(
     if historia.usou_botao {
         intencao.interagir = false;
     }
-    dicas.e = historia.dica.clone();
+    // A mão presa pelo pulso já tomou o botão neste quadro (`furto::decidir`).
+    if dicas.e.is_none() {
+        dicas.e = historia.dica.clone();
+    }
     for (peca, dar) in std::mem::take(&mut historia.maos) {
         let Some(item) = Item::de(&peca) else { continue };
         if dar {

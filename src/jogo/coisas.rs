@@ -14,6 +14,7 @@ use crate::{
     interface::entrada::{Acao, Intencao, Perdao},
     jogo::casaco::{Lugar, Marcas, Peca},
     jogo::conversa::Conversa,
+    jogo::furto::ve,
     jogo::impacto::{Contato, Impacto},
     jogo::eu::{Gesto, Item, Itens, Maos, Pedido},
     jogo::eventos::Historia,
@@ -383,10 +384,12 @@ fn colher(
     if let Some((banca, vaga)) = coisa.banca {
         soltas.repor.push((agora + 45.0, banca, vaga));
         if furto {
-            // O feirante está de frente para a banca: quase sempre vê.
+            // O feirante vê o que tem diante dos olhos. Pegar é seguro quando ele não olha:
+            // arrumando, contando o dinheiro, virado para um barulho.
             let dono = gente.iter_mut().find(|(p, _)| p.base == Estado::Posto && p.de == banca);
+            let viu = |p: &Pessoa, t: &Transform| p.estado == Estado::Posto && ve(t.forward().xz().normalize_or_zero(), onde.translation.xz() - t.translation.xz());
             match dono {
-                Some((mut p, t)) if sorte.ate(100) < 72 => {
+                Some((mut p, t)) if viu(&p, t) => {
                     falar.write(p.diz(t.translation, Falas::uma(&falas.ladrao, sorte)));
                     sons.write(Som::em(if p.tipo.mulher() { "ai_m" } else { "grito_h" }, t.translation + Vec3::Y * 1.5, 1.0));
                     p.gesto = agora + 3.0;
@@ -453,8 +456,8 @@ fn manejar(
             impactos.write(Impacto::novo(Contato::Mao, Vec3::new(0.5, 0.0, 1.0), (0.5 + 0.35 * item.massa()).min(1.0)));
             sons.write(Som::aqui("pano", 0.35));
             let forca = match item {
-                Item::Maca | Item::Pedra | Item::Moeda | Item::Relogio => 13.0,
-                Item::Garrafa | Item::Pao | Item::Peixe | Item::Laco => 10.0,
+                Item::Maca | Item::Pedra | Item::Moeda | Item::Relogio | Item::Tabaqueira => 13.0,
+                Item::Garrafa | Item::Pao | Item::Peixe | Item::Laco | Item::Lenco => 10.0,
                 Item::Repolho | Item::Machado | Item::Lebre => 7.5,
             };
             let de = olho + rumo * 0.45 + *olhos.right() * 0.18 - Vec3::Y * 0.06;

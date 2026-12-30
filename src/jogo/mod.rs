@@ -5,6 +5,7 @@ pub mod coisas;
 pub mod conversa;
 pub mod eu;
 pub mod eventos;
+pub mod furto;
 pub mod impacto;
 pub mod jogador;
 pub mod salvar;

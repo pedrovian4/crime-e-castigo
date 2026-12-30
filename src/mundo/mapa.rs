@@ -553,7 +553,7 @@ impl Colisao {
     }
 
     /// Há parede de prédio entre os dois pontos?
-    fn tapada(&self, de: Vec2, ate: Vec2) -> bool {
+    pub fn tapada(&self, de: Vec2, ate: Vec2) -> bool {
         self.raio_parede(de, ate - de, 1.0).is_some()
     }
 

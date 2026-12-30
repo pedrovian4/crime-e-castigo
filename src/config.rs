@@ -26,6 +26,7 @@ Uso: crime-e-castigo [opções]
   --diario        anota a partida em ./diario (decisões, ações, vazios); nada sai do computador
   --fps           mostra os quadros por segundo no canto
   --bolsos        deixa escrito no canto o que vai nos bolsos (sem isso, só com o casaco aberto)
+  --furto         ensaio do furto: põe alguém andando um passo à frente e escreve a conta no terminal
   --toques LISTA  aperta botões sozinho: instante:botão separados por vírgula, com os botões
                   e, q, f, usar, atirar, guardar, tab, cima, baixo, mapa, hora, proximo,
                   anterior e 1 a 7 (ex.: 4:e,6.5:2). Com *segundos o botão fica apertado
@@ -74,6 +75,8 @@ pub struct Config {
     pub toques: Vec<(f32, String)>,
     /// A lista do que vai nos bolsos fica sempre escrita no canto.
     pub bolsos: bool,
+    /// Ensaio do furto: uma vítima à frente e a conta no terminal.
+    pub furto: bool,
     /// Anota a partida em `diario/`, para medir o ritmo depois.
     pub diario: bool,
     /// Mostra os quadros por segundo no canto.
@@ -112,6 +115,7 @@ impl Default for Config {
             aqui: None,
             toques: Vec::new(),
             bolsos: false,
+            furto: false,
             diario: false,
             fps: false,
             salvo: None,
@@ -181,6 +185,7 @@ impl Config {
                 "--em" => c.em = Some(args.next().ok_or("--em precisa do nome de um lugar")?),
                 "--passeio" => c.passeio = true,
                 "--bolsos" => c.bolsos = true,
+                "--furto" => c.furto = true,
                 "--diario" => c.diario = true,
                 "--fps" => c.fps = true,
                 "--nova" => c.nova = true,
