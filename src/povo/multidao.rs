@@ -277,7 +277,8 @@ fn povoar(
         de: 0,
         para: 0,
         desvio: Vec2::new(sorte.entre(0.9, 2.1), sorte.entre(0.9, 2.1)) * Vec2::new(if sorte.ate(2) == 0 { 1.0 } else { -1.0 }, if sorte.ate(2) == 0 { 1.0 } else { -1.0 }),
-        velocidade: if tipo == Tipo::Velho { sorte.entre(0.6, 0.9) } else { sorte.entre(1.0, 1.7) },
+        // Cada um anda no passo que a perna pede, um pouco mais ou um pouco menos conforme o gênio.
+        velocidade: tipo.passo_de_conforto() * sorte.entre(0.85, 1.22),
         semente: sorte.entre(0.0, TAU),
         sorte,
         estado: Estado::Andando,
@@ -370,7 +371,7 @@ fn mover(
             (d > folga.max(rapidez * dt)).then(|| aqui + falta / d * rapidez * dt)
         };
         match p.estado {
-            Estado::Andando => match ir(mapa.nos[p.para as usize] + p.desvio, p.velocidade * pressa * cisma, 0.05) {
+            Estado::Andando => match ir(mapa.nos[p.para as usize] + p.desvio, p.velocidade * p.porte.sqrt() * pressa * cisma, 0.05) {
                 Some(passo) => novo = passo,
                 None => {
                     let (em, veio_de) = (p.para, p.de);

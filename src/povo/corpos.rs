@@ -4,6 +4,7 @@
 //! (`<nome>_longe.glb`), trocadas pela distância. O movimento vem de `esqueleto.rs`.
 
 use std::collections::HashMap;
+use std::f32::consts::{PI, TAU};
 
 use bevy::{
     asset::{LoadState, io::file::FileAssetReader},
@@ -171,9 +172,127 @@ pub struct Corpo {
     ciclo: f32,
     ultimo: Vec2,
     rapidez: f32,
+    andar: Andar,
     rosto: Rosto,
     /// Alguém fala por perto, ou houve um barulho: onde e até quando interessa.
     chamado: Option<(Vec3, f32)>,
+}
+
+/// O que o corpo lembra de um quadro para o outro para andar como gente: para onde ia, quanto
+/// acelera e vira, e onde cada pé pisou.
+#[derive(Clone, Copy, Default)]
+struct Andar {
+    rumo: f32,
+    impeto: f32,
+    curva: f32,
+    no_lugar: f32,
+    /// Passos no lugar que ainda deve depois de parar: cada pé pousa de novo debaixo do corpo.
+    resta: u8,
+    apoios: [Apoio; 2],
+}
+
+/// Um pé no chão. Enquanto ele não sai, fica onde pisou no mundo, por mais que o corpo vire,
+/// arranque ou freie.
+#[derive(Clone, Copy, Default)]
+struct Apoio {
+    /// Onde a sola tocou, no mundo, e para onde o corpo apontava.
+    em: Vec2,
+    rumo: f32,
+    preso: bool,
+    /// O que faltava ao pé no último quadro de apoio; some ao longo do balanço seguinte.
+    sobra: Vec3,
+}
+
+/// Até onde o pé preso pode ficar do lugar em que o passo o poria, em metros do modelo, e
+/// quanto pode ficar torcido. Passou disso, ele arrasta.
+const FOLGA_DO_PE: f32 = 0.40;
+const TORCE_O_PE: f32 = 0.7;
+/// A que distância do jogador o pé deixa de ser preso no mundo e o passo perde as variações.
+const PASSO_INTEIRO: f32 = 25.0;
+
+/// O menor giro que leva de um rumo a outro.
+fn volta(a: f32) -> f32 {
+    (a + PI).rem_euclid(TAU) - PI
+}
+
+impl Andar {
+    /// Avança o ciclo do passo. Quem anda conta o chão percorrido, na escala do próprio corpo:
+    /// é o que impede o pé de patinar. Quem vira parado dá passos no lugar. Quem parou leva
+    /// dois passos: cada pé sai de onde ficou e pousa debaixo do corpo. Ninguém para de pernas abertas.
+    fn passo(&mut self, ciclo: f32, rapidez: &mut f32, andou: f32, rumo: f32, passada: impl Fn(f32) -> f32, porte: f32, dt: f32) -> f32 {
+        let antes = *rapidez;
+        *rapidez += (andou / dt - *rapidez) * (8.0 * dt).min(1.0);
+        self.impeto += ((*rapidez - antes) / dt - self.impeto) * (6.0 * dt).min(1.0);
+        self.curva += (volta(rumo - self.rumo) / dt - self.curva) * (6.0 * dt).min(1.0);
+        self.rumo = rumo;
+        let (mut ciclo, mut no_lugar) = (ciclo, 0.0);
+        if andou / dt > 0.12 {
+            ciclo += andou / (passada(*rapidez / porte.sqrt()) * porte).max(0.2);
+            self.resta = 2;
+        } else {
+            let vira = self.curva.abs() > 0.5;
+            if vira {
+                self.resta = 2;
+            }
+            if self.resta > 0 {
+                let pousos = (ciclo * 2.0).floor();
+                ciclo += 1.15 * dt;
+                no_lugar = 1.0;
+                // Só vale o pouso de quem já parou de vez: antes disso o pé ainda cai à frente.
+                if (ciclo * 2.0).floor() > pousos && *rapidez < 0.15 && !vira {
+                    self.resta -= 1;
+                }
+            } else if (ciclo * 2.0).rem_euclid(1.0) < 0.16 {
+                // O último pé acaba de deitar no chão.
+                ciclo += 1.15 * dt;
+            }
+        }
+        self.no_lugar += (no_lugar - self.no_lugar) * (10.0 * dt).min(1.0);
+        ciclo.rem_euclid(64.0)
+    }
+
+    /// Solta os pés: quem pulou de lugar, ou não foi desenhado, pisa de novo onde estiver.
+    fn soltar(&mut self) {
+        self.apoios = [Apoio::default(); 2];
+    }
+
+    /// O que falta a cada pé para ficar onde pisou no mundo, no referencial do modelo.
+    fn prender(&mut self, esqueleto: &Esqueleto, animo: &Animo, transform: &Transform, porte: f32) -> [Vec3; 2] {
+        let mut falta = [Vec3::ZERO; 2];
+        let de_volta = transform.rotation.inverse();
+        for (s, apoio) in self.apoios.iter_mut().enumerate() {
+            let (chao, balanco) = esqueleto.pegada(animo, s);
+            match balanco {
+                None => {
+                    // O modelo olha para +Z e a pessoa anda para -Z: meia-volta entre os dois.
+                    let no_mundo = transform.translation + transform.rotation * Vec3::new(-chao.x, 0.0, -chao.y) * porte;
+                    if !apoio.preso {
+                        *apoio = Apoio { em: no_mundo.xz(), rumo: self.rumo, preso: true, sobra: Vec3::ZERO };
+                    }
+                    let la = de_volta * Vec3::new(apoio.em.x - transform.translation.x, 0.0, apoio.em.y - transform.translation.z);
+                    let mut d = Vec2::new(-la.x, -la.z) / porte - chao;
+                    let mut giro = volta(apoio.rumo - self.rumo);
+                    // O corpo foi mais longe do que a perna alcança: o pé arrasta atrás dele.
+                    if d.length() > FOLGA_DO_PE {
+                        d = d.normalize() * FOLGA_DO_PE;
+                        let onde = chao + d;
+                        apoio.em = (transform.translation + transform.rotation * Vec3::new(-onde.x, 0.0, -onde.y) * porte).xz();
+                    }
+                    if giro.abs() > TORCE_O_PE {
+                        giro = giro.clamp(-TORCE_O_PE, TORCE_O_PE);
+                        apoio.rumo = self.rumo + giro;
+                    }
+                    apoio.sobra = Vec3::new(d.x, giro, d.y);
+                    falta[s] = apoio.sobra;
+                }
+                Some(fracao) => {
+                    apoio.preso = false;
+                    falta[s] = apoio.sobra * (1.0 - crate::mundo::malha::suave(0.0, 0.5, fracao));
+                }
+            }
+        }
+        falta
+    }
 }
 
 #[derive(Component)]
@@ -498,7 +617,7 @@ fn encarnar(
                 let base = Transform::from_rotation(meia_volta * molde.esqueleto.acerto).with_scale(Vec3::splat(pessoa.porte));
                 let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
                 let ciclo = pessoa.figura as f32 * 0.137;
-                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, rosto: Rosto::novo(pessoa.semente, Genio::da_rua(pessoa.semente)), chamado: None });
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, andar: Andar::default(), rosto: Rosto::novo(pessoa.semente, Genio::da_rua(pessoa.semente)), chamado: None });
                 ensombrar(&mut commands, pessoa.vulto, VULTO_ATE);
                 novos += 1;
             }
@@ -525,7 +644,7 @@ fn encarnar(
                 let semente = boleeiro.figura as f32 * 1.7;
                 let base = Transform::from_xyz(0.0, -molde.esqueleto.assento(), 0.0).with_rotation(meia_volta * molde.esqueleto.acerto);
                 let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
-                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, rosto: Rosto::novo(semente, Genio::da_rua(semente)), chamado: None });
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, andar: Andar::default(), rosto: Rosto::novo(semente, Genio::da_rua(semente)), chamado: None });
                 ensombrar(&mut commands, boleeiro.vulto, DETALHE);
                 novos += 1;
             }
@@ -665,13 +784,19 @@ fn animar(
         let lugar = transform.translation.xz();
         let andou = lugar.distance(corpo.ultimo);
         corpo.ultimo = lugar;
+        let porte = pessoa.porte;
+        let rumo = transform.rotation.to_euler(EulerRot::YXZ).0;
         if andou < 2.0 {
-            corpo.rapidez += (andou / dt - corpo.rapidez) * (8.0 * dt).min(1.0);
-            corpo.ciclo = (corpo.ciclo + andou / esqueleto.passada(corpo.rapidez).max(0.2)).rem_euclid(64.0);
+            let corpo = &mut *corpo;
+            corpo.ciclo = corpo.andar.passo(corpo.ciclo, &mut corpo.rapidez, andou, rumo, |r| esqueleto.passada(r), porte, dt);
+        } else {
+            corpo.andar.soltar();
+            corpo.andar.rumo = rumo;
         }
         // Quem está às costas do jogador não precisa de pose nova.
         let ate_mim = aqui - transform.translation;
         if ate_mim.dot(*frente) > 3.0 {
+            corpo.andar.soltar();
             continue;
         }
         let postura = pessoa.postura();
@@ -680,19 +805,33 @@ fn animar(
         let falando = postura.parado && corpo.rosto.dizendo(agora);
         let aceno = if falando { (agora * 6.0 + postura.semente).sin() * 0.05 } else { 0.0 };
 
-        let animo = Animo {
-            rapidez: corpo.rapidez,
+        let perto = ate_mim.length_squared() < PASSO_INTEIRO * PASSO_INTEIRO;
+        let andar = corpo.andar;
+        let mut animo = Animo {
+            // O corpo maior dá o mesmo passo mais devagar: a pose é a de quem tem o tamanho do molde.
+            rapidez: corpo.rapidez / porte.sqrt(),
             ciclo: corpo.ciclo,
             tempo: agora,
             semente: postura.semente,
             tonto: postura.tonto,
             falando,
             // Quem sente a mão no bolso vira a cabeça para o lado dele: pouco, depois mais.
-            olhar: cabeca.x - if pessoa.sente >= 0.75 { 1.0 } else if pessoa.sente >= 0.3 { 0.5 } else { 0.0 },
+            // Na curva a cabeça vai na frente do corpo.
+            olhar: cabeca.x - if pessoa.sente >= 0.75 { 1.0 } else if pessoa.sente >= 0.3 { 0.5 } else { 0.0 } + (0.3 * andar.curva).clamp(-0.4, 0.4) * (corpo.rapidez / 0.8).min(1.0),
             aceno: aceno - cabeca.y,
             sentado: false,
-            no_lugar: 0.0, bolso: ((pessoa.sente - 0.75) / 0.15).clamp(0.0, 1.0),
+            no_lugar: andar.no_lugar,
+            bolso: ((pessoa.sente - 0.75) / 0.15).clamp(0.0, 1.0),
+            impeto: andar.impeto,
+            curva: andar.curva,
+            preso: [Vec3::ZERO; 2],
+            simples: !perto,
         };
+        if perto && !postura.tonto {
+            animo.preso = corpo.andar.prender(esqueleto, &animo, transform, porte);
+        } else {
+            corpo.andar.soltar();
+        }
         // Quem ensina o caminho estende o braço para lá: sobe em três décimos, desce no fim.
         let aponta = pessoa.aponta.filter(|&(_, desde, ate)| agora >= desde && agora < ate).map(|(rumo, desde, ate)| {
             let para_la = transform.rotation.inverse() * Vec3::new(rumo.x, 0.0, rumo.y);
@@ -729,8 +868,98 @@ fn animar(
             olhar: cabeca.x,
             aceno: if falando { (agora * 6.0 + semente).sin() * 0.05 } else { 0.0 } - cabeca.y,
             sentado: true,
-            no_lugar: 0.0, bolso: 0.0,
+            ..default()
         };
         posar(esqueleto, &animo, None, &corpo.juntas, &mut juntas);
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::povo::esqueleto::testes::boneco;
+
+    /// Arranca, anda numa curva e para. Devolve o quanto o pior pé de apoio saiu do lugar no
+    /// mundo, em metros, entre os instantes `de` e `ate`, e o ponto do ciclo em que ficou.
+    fn pior_escorregao(porte: f32, raio: f32, prende: bool, (de, ate): (f32, f32)) -> (f32, f32) {
+        let e = Esqueleto::novo(&boneco()).unwrap();
+        let dt = 1.0 / 60.0;
+        let (mut andar, mut ciclo, mut rapidez) = (Andar::default(), 0.0, 0.0);
+        let (mut angulo, mut ultimo) = (0.0f32, Vec2::new(raio, 0.0));
+        let mut pisou: [Option<Vec2>; 2] = [None; 2];
+        let mut pior = 0.0f32;
+        for quadro in 0..960 {
+            // A velocidade sobe em um segundo e cai em um segundo, aos doze.
+            let t = quadro as f32 * dt;
+            let v = 1.3 * t.min(1.0) * (13.0 - t).clamp(0.0, 1.0);
+            angulo += v * dt / raio;
+            let lugar = Vec2::new(raio * angulo.cos(), raio * angulo.sin());
+            // De frente para onde anda, pela tangente da curva.
+            let rumo = Vec3::new(-angulo.sin(), 0.0, angulo.cos());
+            let transform = Transform::from_xyz(lugar.x, 0.0, lugar.y).looking_to(rumo, Vec3::Y);
+            let giro = transform.rotation.to_euler(EulerRot::YXZ).0;
+            ciclo = andar.passo(ciclo, &mut rapidez, lugar.distance(ultimo), giro, |r| e.passada(r), porte, dt);
+            ultimo = lugar;
+            let mut animo = Animo { rapidez: rapidez / porte.sqrt(), ciclo, simples: true, ..default() };
+            if prende {
+                animo.preso = andar.prender(&e, &animo, &transform, porte);
+            }
+            for s in 0..2 {
+                let (chao, balanco) = e.pegada(&animo, s);
+                let pe = chao + Vec2::new(animo.preso[s].x, animo.preso[s].z);
+                let no_mundo = (transform.translation + transform.rotation * Vec3::new(-pe.x, 0.0, -pe.y) * porte).xz();
+                match (balanco, pisou[s]) {
+                    (None, Some(onde)) if t >= de && t < ate => pior = pior.max(no_mundo.distance(onde)),
+                    (None, None) => pisou[s] = Some(no_mundo),
+                    (Some(_), _) => pisou[s] = None,
+                    _ => {}
+                }
+            }
+        }
+        (pior, ciclo)
+    }
+
+    #[test]
+    fn o_pe_de_apoio_fica_onde_pisou_na_curva_arrancando_e_parando() {
+        for porte in [0.95, 1.0, 1.05] {
+            let (preso, _) = pior_escorregao(porte, 2.0, true, (0.0, 16.0));
+            assert!(preso < 0.005, "com porte {porte} o pé preso andou {preso} m");
+        }
+        // Sem prender, o pé gira com o corpo na curva: é o defeito que o apoio conserta.
+        let (solto, _) = pior_escorregao(1.0, 2.0, false, (3.0, 11.0));
+        assert!(solto > 0.03, "sem prender o pé só andou {solto} m: o teste não prova nada");
+    }
+
+    #[test]
+    fn o_passo_conta_o_chao_na_escala_do_corpo() {
+        // Em linha reta, em velocidade de cruzeiro e sem prender, o pé de apoio não patina,
+        // qualquer que seja o porte.
+        for porte in [0.9, 1.1] {
+            let (reto, _) = pior_escorregao(porte, 4000.0, false, (3.0, 11.0));
+            assert!(reto < 0.004, "com porte {porte} o pé patinou {reto} m em linha reta");
+        }
+    }
+
+    #[test]
+    fn quem_para_leva_dois_passos_e_fica_de_pes_juntos() {
+        let e = Esqueleto::novo(&boneco()).unwrap();
+        let (mut andar, mut rapidez, mut ciclo) = (Andar::default(), 0.0, 0.0);
+        let dt = 1.0 / 60.0;
+        for _ in 0..120 {
+            ciclo = andar.passo(ciclo, &mut rapidez, 1.3 * dt, 0.0, |r| e.passada(r), 1.0, dt);
+        }
+        let parou_em = ciclo;
+        for _ in 0..180 {
+            ciclo = andar.passo(ciclo, &mut rapidez, 0.0, 0.0, |r| e.passada(r), 1.0, dt);
+        }
+        let passos = ((ciclo - parou_em).rem_euclid(64.0) * 2.0).round();
+        assert!((2.0..=3.0).contains(&passos), "deu {passos} passos para parar");
+        assert_eq!(andar.resta, 0);
+        let fim = ciclo;
+        ciclo = andar.passo(ciclo, &mut rapidez, 0.0, 0.0, |r| e.passada(r), 1.0, dt);
+        assert_eq!(fim, ciclo, "continua marcando passo depois de parado");
+        // Quem nunca andou não marca passo.
+        let mut quieto = Andar::default();
+        assert_eq!(quieto.passo(0.3, &mut 0.0, 0.0, 0.0, |r| e.passada(r), 1.0, dt), 0.3);
     }
 }

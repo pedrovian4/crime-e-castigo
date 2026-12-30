@@ -21,6 +21,23 @@ pub enum Tipo {
 }
 
 impl Tipo {
+    /// A velocidade em que essa gente anda sem pensar, em m/s. Sai do comprimento da perna
+    /// (`0,43 * sqrt(9,81 * perna)`): quem tem perna curta anda mais devagar em vez de dar
+    /// mais passos. A saia longa encurta a passada, e o velho mal levanta o pé.
+    pub fn passo_de_conforto(self) -> f32 {
+        let perna: f32 = match self {
+            Tipo::Operario | Tipo::Mercador | Tipo::Estudante | Tipo::Guarda => 0.86,
+            Tipo::Mulher | Tipo::Senhora | Tipo::Velho => 0.80,
+            Tipo::Menino => 0.66,
+        };
+        let jeito = match self {
+            Tipo::Senhora => 0.88,
+            Tipo::Velho => 0.62,
+            _ => 1.0,
+        };
+        0.43 * (9.81 * perna).sqrt() * jeito
+    }
+
     pub fn nome(self) -> &'static str {
         match self {
             Self::Operario => "Operário",
