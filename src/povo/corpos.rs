@@ -876,6 +876,8 @@ fn animar(
             preso: [Vec3::ZERO; 2],
             simples: !perto,
             jeito,
+            agacha: 0.0,
+            no_ar: 0.0,
         };
         if perto && !postura.tonto {
             animo.preso = corpo.andar.prender(esqueleto, &animo, transform, porte);

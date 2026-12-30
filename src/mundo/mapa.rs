@@ -466,6 +466,9 @@ impl Mapa {
 #[derive(Resource)]
 pub struct Colisao {
     segmentos: Vec<[Vec2; 2]>,
+    /// Até onde sobe cada segmento, em metros acima da rua. Prédio, muro e mureta do cais:
+    /// infinito. Banca e barril têm topo, e por cima deles se passa.
+    topos: Vec<f32>,
     grade: HashMap<IVec2, Vec<u32>>,
     limites: Rect,
     /// Só as paredes dos prédios, para pendurar nelas portas e vitrines.
@@ -476,13 +479,16 @@ pub struct Colisao {
 
 const CELULA: f32 = 16.0;
 
+/// O que se sobe sem pensar: o meio-fio, um degrau de porta.
+pub const DEGRAU: f32 = 0.25;
+
 fn celula(p: Vec2) -> IVec2 {
     (p / CELULA).floor().as_ivec2()
 }
 
 impl Colisao {
     pub fn nova(mapa: &Mapa) -> Self {
-        let mut c = Self { segmentos: Vec::new(), grade: HashMap::new(), limites: mapa.limites.inflate(-20.0), paredes: Vec::new(), grade_paredes: HashMap::new() };
+        let mut c = Self { segmentos: Vec::new(), topos: Vec::new(), grade: HashMap::new(), limites: mapa.limites.inflate(-20.0), paredes: Vec::new(), grade_paredes: HashMap::new() };
         for bloco in mapa.blocos.values() {
             for predio in &bloco.predios {
                 for anel in &predio.forma {
@@ -500,17 +506,23 @@ impl Colisao {
     }
 
     pub fn linha(&mut self, pontos: &[Vec2], fechada: bool) {
+        self.linha_ate(pontos, fechada, f32::INFINITY);
+    }
+
+    /// Uma linha que só barra até `topo` metros do chão.
+    pub fn linha_ate(&mut self, pontos: &[Vec2], fechada: bool, topo: f32) {
         for par in pontos.windows(2) {
-            self.segmento(par[0], par[1]);
+            self.segmento(par[0], par[1], topo);
         }
         if fechada && pontos.len() > 2 {
-            self.segmento(pontos[pontos.len() - 1], pontos[0]);
+            self.segmento(pontos[pontos.len() - 1], pontos[0], topo);
         }
     }
 
-    fn segmento(&mut self, a: Vec2, b: Vec2) {
+    fn segmento(&mut self, a: Vec2, b: Vec2, topo: f32) {
         let i = self.segmentos.len() as u32;
         self.segmentos.push([a, b]);
+        self.topos.push(topo);
         let (min, max) = (celula(a.min(b) - 1.0), celula(a.max(b) + 1.0));
         for z in min.y..=max.y {
             for x in min.x..=max.x {
@@ -611,12 +623,23 @@ impl Colisao {
 
     /// Retângulo girado, para as construções modeladas à mão.
     pub fn retangulo(&mut self, centro: Vec2, meio: Vec2, giro: Vec2) {
+        self.retangulo_ate(centro, meio, giro, f32::INFINITY);
+    }
+
+    /// O mesmo retângulo, com `topo` metros de altura: uma banca, um barril, um carroção.
+    pub fn retangulo_ate(&mut self, centro: Vec2, meio: Vec2, giro: Vec2, topo: f32) {
         let canto = |x: f32, z: f32| centro + giro.rotate(Vec2::new(x * meio.x, z * meio.y));
-        self.linha(&[canto(-1.0, -1.0), canto(1.0, -1.0), canto(1.0, 1.0), canto(-1.0, 1.0)], true);
+        self.linha_ate(&[canto(-1.0, -1.0), canto(1.0, -1.0), canto(1.0, 1.0), canto(-1.0, 1.0)], true, topo);
     }
 
     /// Empurra um círculo para fora das paredes, deslizando ao longo delas.
-    pub fn resolver(&self, mut p: Vec2, raio: f32) -> Vec2 {
+    pub fn resolver(&self, p: Vec2, raio: f32) -> Vec2 {
+        self.resolver_a(p, raio, f32::NEG_INFINITY)
+    }
+
+    /// Como [`Colisao::resolver`], para quem tem os pés a `pes` metros do chão: o que fica
+    /// abaixo deles (ou a um degrau, [`DEGRAU`]) não barra.
+    pub fn resolver_a(&self, mut p: Vec2, raio: f32, pes: f32) -> Vec2 {
         p = p.clamp(self.limites.min, self.limites.max);
         for _ in 0..3 {
             let mut mexeu = false;
@@ -624,6 +647,9 @@ impl Colisao {
             for z in min.y..=max.y {
                 for x in min.x..=max.x {
                     for &i in self.grade.get(&IVec2::new(x, z)).into_iter().flatten() {
+                        if self.topos[i as usize] <= pes + DEGRAU {
+                            continue;
+                        }
                         let [a, b] = self.segmentos[i as usize];
                         let d = b - a;
                         let t = ((p - a).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
@@ -647,6 +673,100 @@ impl Colisao {
 
     pub fn livre(&self, p: Vec2, raio: f32) -> bool {
         self.resolver(p, raio).distance(p) < 1e-3
+    }
+
+    /// A primeira coisa que barra o caminho de `de` na direção `dir` (de comprimento 1), até
+    /// `alcance` metros: a que distância está e até onde sobe.
+    pub fn barreira(&self, de: Vec2, dir: Vec2, alcance: f32) -> Option<(f32, f32)> {
+        let r = dir * alcance;
+        let (min, max) = (celula(de.min(de + r) - 1.0), celula(de.max(de + r) + 1.0));
+        let mut perto: Option<(f32, f32)> = None;
+        for z in min.y..=max.y {
+            for x in min.x..=max.x {
+                for &i in self.grade.get(&IVec2::new(x, z)).into_iter().flatten() {
+                    let [a, b] = self.segmentos[i as usize];
+                    let s = b - a;
+                    let denominador = r.perp_dot(s);
+                    if denominador.abs() < 1e-9 {
+                        continue;
+                    }
+                    let (t, u) = ((a - de).perp_dot(s) / denominador, (a - de).perp_dot(r) / denominador);
+                    if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) && perto.is_none_or(|(d, _)| t * alcance < d) {
+                        perto = Some((t * alcance, self.topos[i as usize]));
+                    }
+                }
+            }
+        }
+        perto
+    }
+
+    /// O mais alto que há para passar por cima entre dois pontos: infinito se há parede, zero
+    /// se o caminho é livre.
+    pub fn topo_entre(&self, de: Vec2, ate: Vec2) -> f32 {
+        self.cruzar(de, ate).0
+    }
+
+    /// Quantas beiradas se cruzam de um ponto ao outro. Cada coisa baixa é um contorno
+    /// fechado: número ímpar quer dizer que se parou dentro de uma delas.
+    pub fn beiradas_entre(&self, de: Vec2, ate: Vec2) -> usize {
+        self.cruzar(de, ate).1
+    }
+
+    fn cruzar(&self, de: Vec2, ate: Vec2) -> (f32, usize) {
+        let r = ate - de;
+        let (min, max) = (celula(de.min(ate) - 1.0), celula(de.max(ate) + 1.0));
+        let mut topo = 0.0f32;
+        let mut cruzadas = 0;
+        // Um segmento comprido mora em várias células: conta uma vez só.
+        let mut vistos: Vec<u32> = Vec::new();
+        for z in min.y..=max.y {
+            for x in min.x..=max.x {
+                for &i in self.grade.get(&IVec2::new(x, z)).into_iter().flatten() {
+                    let [a, b] = self.segmentos[i as usize];
+                    let s = b - a;
+                    let denominador = r.perp_dot(s);
+                    if denominador.abs() < 1e-9 {
+                        continue;
+                    }
+                    let (t, u) = ((a - de).perp_dot(s) / denominador, (a - de).perp_dot(r) / denominador);
+                    if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) && !vistos.contains(&i) {
+                        vistos.push(i);
+                        topo = topo.max(self.topos[i as usize]);
+                        cruzadas += 1;
+                    }
+                }
+            }
+        }
+        (topo, cruzadas)
+    }
+
+    /// Visto de `de` (olhos a `olhos` metros), o ponto `ate` a `alvo` metros do chão fica
+    /// escondido atrás de alguma coisa baixa? Banca, barril, carroção: o que tem topo.
+    pub fn encoberto(&self, de: Vec2, olhos: f32, ate: Vec2, alvo: f32) -> bool {
+        let r = ate - de;
+        let (min, max) = (celula(de.min(ate) - 1.0), celula(de.max(ate) + 1.0));
+        for z in min.y..=max.y {
+            for x in min.x..=max.x {
+                for &i in self.grade.get(&IVec2::new(x, z)).into_iter().flatten() {
+                    let topo = self.topos[i as usize];
+                    if topo.is_infinite() {
+                        continue;
+                    }
+                    let [a, b] = self.segmentos[i as usize];
+                    let s = b - a;
+                    let denominador = r.perp_dot(s);
+                    if denominador.abs() < 1e-9 {
+                        continue;
+                    }
+                    let (t, u) = ((a - de).perp_dot(s) / denominador, (a - de).perp_dot(r) / denominador);
+                    // A linha do olhar passa a esta altura por cima do obstáculo.
+                    if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) && olhos + (alvo - olhos) * t < topo {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
 }

@@ -1,5 +1,6 @@
 //! O que se joga: Raskólnikov, as mãos, as conversas, a sobrevivência e a história.
 
+pub mod altura;
 pub mod atalho;
 pub mod casaco;
 pub mod coisas;

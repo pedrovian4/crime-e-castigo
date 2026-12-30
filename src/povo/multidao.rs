@@ -1324,6 +1324,7 @@ fn vigiar(
     mut lembrancas: MessageWriter<Lembranca>,
     mut quadro: Local<u32>,
     mut ja_gritaram: Local<f32>,
+    (falas, mut falar, mut perguntaram): (Res<Falas>, MessageWriter<Fala>, Local<f32>),
 ) {
     /// Cada um olha uma vez a cada tantos quadros: a vigilância não precisa de 60 Hz, e os
     /// raios contra as paredes ficam espalhados.
@@ -1337,7 +1338,10 @@ fn vigiar(
         mao_no_bolso: mao_alheia.ocupada(),
         correndo: andando.velocidade.length() > 3.6 && atmosfera.chuva < 0.3,
         sangue: false,
+        // Quem pula ou salta uma banca é olhado por uns instantes.
+        pulando: andando.pulou.is_some_and(|quando| agora - quando < 2.5),
     };
+    let agachado = andando.agacha > 0.5;
     for (entidade, mut p, transform) in &mut gente {
         if p.recolhido || entidade.index_u32().wrapping_add(*quadro) % VEZ != 0 {
             continue;
@@ -1352,6 +1356,17 @@ fn vigiar(
         let mut nota = sentidos::visao(de, (transform.rotation * Vec3::NEG_Z).xz(), aqui, atmosfera.noite * (1.0 - 0.5 * atmosfera.lampioes), atmosfera.chuva);
         if nota >= sentidos::VE && conduta.taxa() > 0.0 && colisao.tapada(de, aqui) {
             nota = 0.0;
+        }
+        // Agachado ele é menos coisa para ver, e atrás de uma banca ou de um barril some.
+        if agachado && nota > 0.0 {
+            nota = if colisao.encoberto(de, 1.6, aqui, 0.8) { 0.0 } else { nota * 0.6 };
+        }
+        // Agachado na calçada sem motivo, de perto: alguém pergunta se ele passa mal.
+        if andando.agachado_ha > 6.0 && nota > 0.35 && agora >= *perguntaram && de.distance_squared(aqui) < 4.5 * 4.5 && p.estado == Estado::Andando && p.pendente.is_none() {
+            *perguntaram = agora + 50.0;
+            p.reagir(Estado::Atendendo, agora + 2.8, aqui);
+            let texto = &falas.passando_mal[(p.semente * 31.0).abs() as usize % falas.passando_mal.len()];
+            falar.write(p.diz(transform.translation, texto.clone()));
         }
         let antes = sentidos::fase(p.suspeita);
         p.suspeita = sentidos::suspeitar(p.suspeita, nota, &conduta, dt);

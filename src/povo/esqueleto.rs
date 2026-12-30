@@ -135,6 +135,10 @@ pub struct Animo {
     pub simples: bool,
     /// O jeito de corpo de quem anda (`jeito.rs`). O neutro deixa a pose como ela é.
     pub jeito: Jeito,
+    /// Agachado, de 0 a 1: a bacia desce e os joelhos dobram sozinhos.
+    pub agacha: f32,
+    /// No ar, de 0 a 1: as pernas se recolhem um pouco.
+    pub no_ar: f32,
 }
 
 fn limpo(nome: &str) -> String {
@@ -703,7 +707,13 @@ impl Esqueleto {
             let longe = (tornozelo[s].x - q.x - vai).powi(2) + (tornozelo[s].z - qz).powi(2);
             tetos[s] = tornozelo[s].y + (alcance * alcance - longe).max(1e-4).sqrt() - qy;
         }
-        let desce = quase_o_menor(&tetos, 150.0);
+        // Agachado a bacia desce meia perna e vai um pouco para trás, com os joelhos à frente;
+        // no ar as pernas se recolhem.
+        let desce = quase_o_menor(&tetos, 150.0) - 0.56 * perna * a.agacha;
+        let avanca = avanca - 0.10 * perna * a.agacha;
+        for t in &mut tornozelo {
+            t.y += 0.07 * perna * a.no_ar;
+        }
 
         let respiro = 0.008 * (a.tempo * 1.6 + a.semente).sin();
         let pelve = Quat::from_rotation_y(gira) * Quat::from_rotation_z(tomba + 0.5 * na_curva) * Quat::from_rotation_x(pende * 0.4);

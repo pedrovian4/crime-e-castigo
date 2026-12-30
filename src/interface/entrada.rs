@@ -45,6 +45,10 @@ pub struct Intencao {
     pub empurrar: bool,
     /// Tira ou põe o chapéu.
     pub chapeu: bool,
+    /// Pula, ou passa por cima do que está à frente.
+    pub pular: bool,
+    /// Agacha, ou levanta se já está agachado.
+    pub agachar: bool,
     /// Numa conversa: a resposta escolhida direto pelo número (0 é a primeira).
     pub escolha: Option<usize>,
     /// Numa conversa: sobe (-1) ou desce (+1) na lista de respostas.
@@ -81,6 +85,10 @@ pub enum Acao {
     Desce,
     /// Tira e põe o chapéu.
     Chapeu,
+    /// Pula, ou passa por cima do que está à frente.
+    Pular,
+    /// Agacha e levanta.
+    Agachar,
 }
 
 #[derive(Clone, Copy)]
@@ -100,9 +108,9 @@ struct Atalho {
 }
 
 impl Acao {
-    pub const TODAS: [Acao; 14] = [
+    pub const TODAS: [Acao; 16] = [
         Acao::Interagir, Acao::Alternativa, Acao::Usar, Acao::Atirar, Acao::Guardar, Acao::Empurrar, Acao::Voltar,
-        Acao::Mapa, Acao::Hora, Acao::Proximo, Acao::Anterior, Acao::Sobe, Acao::Desce, Acao::Chapeu,
+        Acao::Mapa, Acao::Hora, Acao::Proximo, Acao::Anterior, Acao::Sobe, Acao::Desce, Acao::Chapeu, Acao::Pular, Acao::Agachar,
     ];
 
     const fn atalho(self) -> Atalho {
@@ -123,6 +131,8 @@ impl Acao {
             Acao::Sobe => (Teclado(KeyCode::ArrowUp), B::DPadUp, ["seta para cima", "direcional cima"], "cima"),
             Acao::Desce => (Teclado(KeyCode::ArrowDown), B::DPadDown, ["seta para baixo", "direcional baixo"], "baixo"),
             Acao::Chapeu => (Teclado(KeyCode::KeyH), B::RightThumb, ["H", "apertar o analógico direito"], "chapeu"),
+            Acao::Pular => (Teclado(KeyCode::Space), B::North, ["Espaço", "Y"], "pular"),
+            Acao::Agachar => (Teclado(KeyCode::KeyC), B::LeftTrigger2, ["C", "LT"], "agachar"),
         };
         Atalho { tecla, botao, nomes, roteiro }
     }
@@ -409,6 +419,8 @@ fn ler(
     intencao.guardar = apertou(Acao::Guardar);
     intencao.empurrar = apertou(Acao::Empurrar);
     intencao.chapeu = apertou(Acao::Chapeu);
+    intencao.pular = apertou(Acao::Pular);
+    intencao.agachar = apertou(Acao::Agachar);
     intencao.voltar = apertou(Acao::Voltar) || teclas.just_pressed(KeyCode::Backspace);
     intencao.menu = i32::from(apertou(Acao::Desce)) - i32::from(apertou(Acao::Sobe));
     let digitos = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7];

@@ -13,17 +13,21 @@ use bevy::{
 use crate::{
     config::Config,
     interface::entrada::{Intencao, LerEntrada},
-    mundo::mapa::{Colisao, Mapa},
+    mundo::mapa::{ALTO, Colisao, Mapa},
+    jogo::altura::{self, Pes, Queda, Transposicao, Vertical},
     atmosfera::clima::Clima,
     interface::opcoes::Opcoes,
     jogo::impacto::{Contato, Impacto},
     jogo::vida::{Empurrao, Fim, Som, Viagem, Vida},
     mundo::mapa::Chao,
     povo::esqueleto::passada_de,
+    povo::marcha::GradeDeGente,
 };
 
 pub const ALTURA_OLHOS: f32 = 1.68;
 const RAIO: f32 = 0.35;
+/// O meio-fio: quinze centímetros que agora o pé sente.
+const MEIO_FIO: f32 = 0.15;
 /// Passo de quem não tem pressa (Alt, ou o analógico pela metade).
 const PASSEANDO: f32 = 1.3;
 const ANDANDO: f32 = 2.6;
@@ -166,6 +170,19 @@ pub struct Jogador {
     pub baixa: f32,
     /// O que atrapalha a corrida, de 0 a 1: o machado preso no laço, sob o braço.
     pub estorvo: f32,
+    /// A altura dos pés e o que os tira do chão (`altura.rs`).
+    pub vertical: Vertical,
+    /// Agachado por querer, e o quanto o corpo já desceu (0 a 1).
+    pub agachado: bool,
+    pub agacha: f32,
+    /// Há quantos segundos está agachado.
+    pub agachado_ha: f32,
+    /// Passando por cima de uma banca, de um barril.
+    pub passando: Option<Transposicao>,
+    /// Quando pulou ou passou por cima de algo pela última vez: a rua repara.
+    pub pulou: Option<f32>,
+    /// Quanto a câmera ainda afunda do último pouso, em metros.
+    afunda: f32,
 }
 
 impl Jogador {
@@ -184,6 +201,23 @@ impl Jogador {
         let (giro, desloca) = self.tranco;
         let olhar = Quat::from_euler(EulerRot::YXZ, self.guinada + giro.y, self.mira() + giro.x, self.rolo + giro.z);
         Transform::from_translation(Vec3::new(p.x, ALTURA_OLHOS + balanco, p.y) + Quat::from_rotation_y(self.guinada) * desloca).with_rotation(olhar)
+    }
+
+    /// Quanto o corpo está encolhido, de 0 a 1: agachado, ou passando sentado por cima de algo.
+    pub fn encolhido(&self) -> f32 {
+        self.agacha.max(self.passando.map_or(0.0, |p| p.corpo().2))
+    }
+
+    /// Onde os olhos ficam em relação à altura de quem está de pé na rua: os pés sobem no
+    /// meio-fio e no pulo, o corpo desce agachado, o joelho cede antes de saltar e ao pousar.
+    pub fn erguido(&self) -> f32 {
+        self.vertical.alto - altura::DESCE_AGACHADO * self.encolhido() - 0.04 * self.vertical.dobra() - self.afunda
+    }
+
+    /// De pé, com os pés na rua: é como chega quem viaja, quem vai de coche, quem acorda.
+    pub fn aprumar(&mut self) {
+        self.vertical.pousar(0.0);
+        (self.agachado, self.agacha, self.agachado_ha, self.passando, self.afunda) = (false, 0.0, 0.0, None, 0.0);
     }
 
     /// A inclinação de fato do olhar: com o casaco aberto, ele desce para os bolsos.
@@ -212,7 +246,7 @@ impl Jogador {
         let balanco = balanco_da_cabeca(self.ciclo, self.rapidez) * self.balanco;
         let (sen, cos) = self.corpo.sin_cos();
         let esquerda = Vec2::new(-cos, sen);
-        self.pose(self.em + self.avanco() + esquerda * balanco.x, balanco.y)
+        self.pose(self.em + self.avanco() + esquerda * balanco.x, balanco.y + self.erguido())
     }
 }
 
@@ -311,7 +345,7 @@ fn mover(
     mut viagens: MessageReader<Viagem>,
     mut sons: MessageWriter<Som>,
     mut pisou: MessageWriter<Pisada>,
-    (opcoes, clima): (Res<Opcoes>, Option<Res<Clima>>),
+    (opcoes, clima, grade): (Res<Opcoes>, Option<Res<Clima>>, Option<Res<GradeDeGente>>),
     mut impactos: MessageWriter<Impacto>,
     mut respiro: Local<f32>,
     consulta: Single<(&mut Jogador, &mut Transform)>,
@@ -323,6 +357,7 @@ fn mover(
     if let Some(viagem) = viagens.read().last() {
         jogador.olhar_para(viagem.para, viagem.olhar, ALTURA_OLHOS);
         (jogador.velocidade, jogador.em, jogador.corpo, jogador.rapidez) = (Vec2::ZERO, viagem.para, jogador.guinada, 0.0);
+        jogador.aprumar();
         *transform = jogador.pose(viagem.para, 0.0);
         return;
     }
@@ -343,6 +378,7 @@ fn mover(
         let lugar = &mapa.lugares[jogador.lugar];
         jogador.olhar_para(lugar.vista, lugar.alvo, lugar.altura);
         (jogador.velocidade, jogador.em, jogador.corpo, jogador.rapidez) = (Vec2::ZERO, lugar.vista, jogador.guinada, 0.0);
+        jogador.aprumar();
         *transform = jogador.pose(lugar.vista, 0.0);
         return;
     }
@@ -359,6 +395,7 @@ fn mover(
         jogador.velocidade = Vec2::ZERO;
         jogador.rolo = 0.0;
         (jogador.em, jogador.corpo, jogador.rapidez) = (levado.em, levado.rumo, 0.0);
+        jogador.aprumar();
         *transform = jogador.pose(levado.em, levado.alto);
         return;
     }
@@ -378,6 +415,40 @@ fn mover(
     }
     let corrida = if jogador.ofegante { TROTE } else { CORRENDO };
     let mut maxima = if intencao.correr { corrida * (1.0 - jogador.estorvo) } else if intencao.devagar { PASSEANDO } else { ANDANDO } * saude;
+    let agora = tempo.elapsed_secs();
+
+    // Passando por cima de alguma coisa: o corpo vai sozinho até o outro lado.
+    if let Some(mut passagem) = jogador.passando {
+        passagem.t += dt;
+        let (em, alto, _) = passagem.corpo();
+        let andou = jogador.em.distance(em);
+        (jogador.em, jogador.velocidade, jogador.vertical.alto) = (em, Vec2::ZERO, alto);
+        jogador.rapidez += (andou / dt - jogador.rapidez) * (1.0 - (-8.0 * dt).exp());
+        jogador.passando = Some(passagem);
+        if passagem.acabou() {
+            jogador.passando = None;
+            jogador.vertical.pousar(passagem.fim);
+            jogador.afunda = 0.05;
+            sons.write(Som::aqui(mapa.chao_em(em, 0.0).som(), 0.5));
+            impactos.write(Impacto::novo(Contato::Queda, Vec3::Y, 0.35));
+        }
+        jogador.afunda *= (-9.0 * dt).exp();
+        *transform = jogador.de_pe();
+        return;
+    }
+
+    // Agachar e levantar. Correr levanta; agachado anda-se devagar.
+    if intencao.agachar && !jogador.vertical.no_ar {
+        jogador.agachado = !jogador.agachado;
+    }
+    if intencao.correr && intencao.mover != Vec2::ZERO {
+        jogador.agachado = false;
+    }
+    jogador.agacha = (jogador.agacha + if jogador.agachado { dt } else { -dt } / altura::TEMPO_DE_AGACHAR).clamp(0.0, 1.0);
+    jogador.agachado_ha = if jogador.agachado { jogador.agachado_ha + dt } else { 0.0 };
+    if jogador.agachado {
+        maxima = maxima.min(altura::PASSO_AGACHADO);
+    }
     if let Some(dela) = jogador.acompanha.take() {
         maxima += (dela.min(maxima) - maxima) * 0.8;
     }
@@ -386,16 +457,69 @@ fn mover(
     let deriva = Vec2::from_angle(0.105 * (tempo.elapsed_secs() * 0.7).sin() * (vida.embriaguez / 60.0).min(1.0));
     let alvo = deriva.rotate(frente * anda.y + direita * anda.x) * maxima;
     // Exponencial: mesma sensação em qualquer taxa de quadros. O peso está na rampa, não na espera.
-    let peso = rampa(jogador.velocidade, alvo, intencao.correr, saude < 1.0);
+    // No ar quase não se manda no rumo.
+    let peso = rampa(jogador.velocidade, alvo, intencao.correr, saude < 1.0) * if jogador.vertical.no_ar { altura::MANDO_NO_AR } else { 1.0 };
     jogador.velocidade = alvo + (jogador.velocidade - alvo) * (-peso * dt).exp();
 
-    // Passos curtos: as paredes são linhas, e um quadro lento não pode atravessá-las.
+    // Espaço: com alguma coisa baixa à frente, passa por cima dela; senão, pula.
     let antes = jogador.em;
+    let pode = !jogador.preso && !jogador.ofegante && jogador.folego > 0.08;
+    let mut pular = intencao.pular && pode;
+    if pular && !jogador.vertical.no_ar {
+        // Para onde anda, ou para onde olha se está parado.
+        let rumo = jogador.velocidade.try_normalize().filter(|_| jogador.velocidade.length() > 0.4).unwrap_or(frente);
+        let pes = jogador.vertical.alto;
+        let gente = |p: Vec2| {
+            let mut alguem = false;
+            if let Some(grade) = &grade {
+                grade.perto(p, 0.6, |v| alguem |= v.chave != u32::MAX && v.em.distance_squared(p) < 0.6 * 0.6);
+            }
+            alguem
+        };
+        let passagem = altura::transpor(&colisao, antes, rumo, pes, jogador.carga == 0.0, RAIO, |p| if mapa.sobre(ALTO, p) { MEIO_FIO } else { 0.0 }, gente);
+        if let Some(passagem) = passagem {
+            jogador.passando = Some(passagem);
+            (jogador.agachado, jogador.pulou) = (false, Some(agora));
+            jogador.folego = (jogador.folego - passagem.como.custo()).max(0.0);
+            jogador.corpo = f32::atan2(-rumo.x, -rumo.y).rem_euclid(TAU);
+            sons.write(Som::aqui("pano", 0.5));
+            pular = false;
+        }
+    }
+    if pular {
+        jogador.agachado = false;
+    }
+
+    // A vertical: meio-fio, pulo, queda.
+    let piso = if mapa.sobre(ALTO, antes) { MEIO_FIO } else { 0.0 };
+    match jogador.vertical.avancar(dt, piso, pular, pode) {
+        Pes::Saltou => {
+            jogador.folego = (jogador.folego - altura::CUSTO_DO_PULO).max(0.0);
+            jogador.pulou = Some(agora);
+            sons.write(Som::aqui("pano", 0.35));
+        }
+        Pes::Pousou(metros) => {
+            let queda = Queda::de(metros);
+            jogador.afunda = queda.afunda(metros);
+            let chao = mapa.chao_em(antes, clima.as_ref().map_or(0.0, |c| c.molhado));
+            sons.write(Som::aqui(chao.som(), (0.5 + 0.4 * metros).min(1.0)));
+            pisou.write(Pisada { pe: 0, forca: 1.0, chao, ruido: 22.0 * chao.ruido() });
+            impactos.write(Impacto::novo(Contato::Queda, Vec3::Y, (metros / 1.2).clamp(0.25, 1.0)));
+            if queda != Queda::Leve {
+                jogador.velocidade *= 0.3;
+            }
+        }
+        Pes::NoChao | Pes::NoAr => {}
+    }
+    jogador.afunda *= (-9.0 * dt).exp();
+    let no_ar = jogador.vertical.no_ar;
+
+    // Passos curtos: as paredes são linhas, e um quadro lento não pode atravessá-las.
     let deslocamento = jogador.velocidade * dt;
     let etapas = (deslocamento.length() / 0.2).ceil().max(1.0);
     let mut depois = antes;
     for _ in 0..etapas as u32 {
-        depois = colisao.resolver(depois + deslocamento / etapas, RAIO);
+        depois = colisao.resolver_a(depois + deslocamento / etapas, RAIO, jogador.vertical.alto);
     }
     // Mede o deslocamento real, então andar contra a parede não conta passo.
     let andou = antes.distance(depois);
@@ -412,14 +536,18 @@ fn mover(
     // Um ciclo só: as pernas, a câmera e o som saem dele. Quem vira no lugar também pisa.
     let antes_do_passo = pisadas(jogador.ciclo);
     let no_lugar = if virando { 0.5 * girou / GIRO_POR_PASSO } else { 0.0 };
-    jogador.ciclo += andou / passada_de(jogador.perna, jogador.rapidez).max(0.2) + no_lugar;
+    // No ar as pernas não contam passo.
+    if !no_ar {
+        jogador.ciclo += andou / passada_de(jogador.perna, jogador.rapidez).max(0.2) + no_lugar;
+    }
     let agora_no_passo = pisadas(jogador.ciclo);
     if agora_no_passo != antes_do_passo {
         let forca = if virando { 0.15 } else { (jogador.rapidez / CORRENDO).clamp(0.15, 1.0) };
         // O som sai do material: pedra, tábua de ponte, terra, poça, palha.
         let chao = mapa.chao_em(depois, clima.as_ref().map_or(0.0, |c| c.molhado));
         sons.write(Som::aqui(chao.som(), (0.18 + 0.40 * forca) * if chao == Chao::Poca { 1.3 } else { 1.0 }));
-        pisou.write(Pisada { pe: agora_no_passo.rem_euclid(2) as usize, forca, chao, ruido: (2.0 + 16.0 * forca * forca) * chao.ruido() });
+        let abafa = 1.0 + (altura::RUIDO_AGACHADO - 1.0) * jogador.agacha;
+        pisou.write(Pisada { pe: agora_no_passo.rem_euclid(2) as usize, forca, chao, ruido: (2.0 + 16.0 * forca * forca) * chao.ruido() * abafa });
         // De roupa encharcada, todo passo chapinha um pouco, em qualquer chão.
         if vida.molhado > 60.0 && chao != Chao::Poca {
             sons.write(Som::aqui("passo_poca", 0.10 + 0.10 * forca));
@@ -431,7 +559,7 @@ fn mover(
     jogador.ciclo = jogador.ciclo.rem_euclid(64.0);
 
     // A cabeça denuncia o corpo: a vodca balança devagar, o delírio treme, o tranco sacode.
-    let t = tempo.elapsed_secs();
+    let t = agora;
     let tremor = ((30.0 - vida.consciencia) / 30.0).max(0.0) * 0.012 * (t * 23.0).sin() * opcoes.consciencia() * opcoes.tremor;
     // O que pesa na mão direita puxa esse ombro, e o horizonte pende com ele.
     let pende = -0.0055 * jogador.carga.min(2.0);

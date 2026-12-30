@@ -666,11 +666,11 @@ fn viver(
     (jogador.perna, jogador.carga) = (esqueleto.comprimento_da_perna(), maos.segura.map_or(0.0, Item::massa));
     let (sen, cos) = jogador.corpo.sin_cos();
     let frente = Vec3::new(-sen, 0.0, -cos);
-    let pes = Vec3::new(jogador.em.x, 0.0, jogador.em.y);
+    let pes = Vec3::new(jogador.em.x, jogador.vertical.alto, jogador.em.y);
     *lugar = Transform::from_translation(pes - frente * RECUO).with_rotation(Quat::from_rotation_y(jogador.corpo));
 
     let virada = volta(jogador.corpo, jogador.guinada);
-    let animo = Animo { rapidez: jogador.rapidez, ciclo: jogador.ciclo, tempo: agora, semente: 0.7, no_lugar: f32::from(jogador.virando()), ..default() };
+    let animo = Animo { rapidez: jogador.rapidez, ciclo: jogador.ciclo, tempo: agora, semente: 0.7, no_lugar: f32::from(jogador.virando()), agacha: jogador.encolhido(), no_ar: f32::from(jogador.vertical.no_ar), ..default() };
     let mut pose = esqueleto.postura(&animo);
     // Primeiro vira a cabeça, depois o peito; os pés só quando o pescoço não dá mais.
     pose.peito = Quat::from_rotation_y(0.45 * virada) * pose.peito;
@@ -678,7 +678,8 @@ fn viver(
     pose.cabeca = Quat::from_rotation_y(virada) * Quat::from_rotation_x(-mira * 0.8);
 
     // As mãos. O que se segura fica à vista, embaixo e à direita, e acompanha um pouco o olhar.
-    let balanco = camera.translation.y - ALTURA_OLHOS;
+    // A altura dos olhos acima dos próprios pés, que podem estar no meio-fio ou no ar.
+    let balanco = camera.translation.y - jogador.vertical.alto - ALTURA_OLHOS;
     let avanco = jogador.avanco().length();
     let olhar = Olhar::novo((mira * 0.75).clamp(-0.9, 0.5), balanco, virada, avanco);
     let direto = Olhar::novo(mira, balanco, virada, avanco);

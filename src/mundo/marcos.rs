@@ -61,7 +61,7 @@ struct Obra<'a> {
     /// Ligado dentro de `detalhe`: as peças que entram agora são do miúdo.
     miudo: bool,
     /// Centro no mundo, meio tamanho e rumo de cada barreira.
-    obstaculos: Vec<(Vec2, Vec2, Vec2)>,
+    obstaculos: Vec<(Vec2, Vec2, Vec2, f32)>,
     /// Onde fica quem trabalha ali, e para que lado olha (coordenadas da obra).
     postos: Vec<(Vec2, Vec2)>,
 }
@@ -306,19 +306,24 @@ impl<'a> Obra<'a> {
     }
 
     fn barrar(&mut self, centro: Vec2, meio: Vec2) {
+        self.barrar_ate(centro, meio, f32::INFINITY);
+    }
+
+    /// Uma barreira com `topo` metros de altura: quem tem pernas passa por cima.
+    fn barrar_ate(&mut self, centro: Vec2, meio: Vec2, topo: f32) {
         // Barreira é coisa do casco: o miúdo não tranca ninguém.
         if self.miudo || self.parte == Parte::Miudo {
             return;
         }
         let mundo = (self.base.transform_point(v(centro.x, 0.0, centro.y)) + self.origem).xz();
         let rumo = Vec2::from_angle(-self.base.rotation.to_euler(EulerRot::YXZ).0);
-        self.obstaculos.push((mundo, meio * self.base.scale.xz(), rumo));
+        self.obstaculos.push((mundo, meio * self.base.scale.xz(), rumo, topo));
     }
 
     /// Entrega as barreiras à colisão. Chamar uma vez só por obra.
     fn trancar(&mut self, colisao: &mut Colisao) {
-        for (mundo, meio, rumo) in std::mem::take(&mut self.obstaculos) {
-            colisao.retangulo(mundo, meio, rumo);
+        for (mundo, meio, rumo, topo) in std::mem::take(&mut self.obstaculos) {
+            colisao.retangulo_ate(mundo, meio, rumo, topo);
         }
     }
 
@@ -774,7 +779,8 @@ fn banca(o: &mut Obra, x: f32, z: f32, k: usize) {
     o.peca(Forma::Esfera, v(x - 1.95 + 0.2 * ruido(1), 0.62, z - 0.55), v(0.16, 0.14, 0.14), tom(cor(0.60, 0.54, 0.40), 0.9));
     o.coluna(v(x + 1.95, 0.0, z - 0.50), 0.24, 0.30, tom(palha, 0.8));
     o.peca(Forma::Pedra, v(x + 1.95, 0.30, z - 0.50), v(0.42, 0.18, 0.42), tom(cor(0.50, 0.36, 0.18), 0.9 + 0.3 * ruido(4)));
-    o.barrar(Vec2::new(x, z), Vec2::new(1.72, 0.50));
+    // O tampo barra quem anda; quem tem pressa passa por cima dele, por baixo do toldo.
+    o.barrar_ate(Vec2::new(x, z), Vec2::new(1.72, 0.50), TAMPO);
     // O feirante fica atrás da mesa, de frente para o freguês.
     o.postos.push((Vec2::new(x, z - 0.95), Vec2::Y));
 }
@@ -1068,7 +1074,7 @@ fn barril(o: &mut Obra, x: f32, z: f32) {
             o.coluna(v(x, y, z), raio, 0.035, arco);
         }
     });
-    o.barrar(Vec2::new(x, z), Vec2::splat(0.34));
+    o.barrar_ate(Vec2::new(x, z), Vec2::splat(0.34), 0.92);
 }
 
 fn taberna(o: &mut Obra) {

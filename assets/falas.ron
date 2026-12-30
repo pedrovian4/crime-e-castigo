@@ -405,6 +405,12 @@
         "O moço de novo. Como vai essa saúde?",
         "Para o senhor sempre tenho um minuto.",
     ],
+    passando_mal: [
+        "Está passando mal, moço?",
+        "Perdeu alguma coisa aí no chão?",
+        "Quer que chame alguém? O senhor está branco.",
+        "Levante, homem. Isso é lugar de se abaixar?",
+    ],
     aviso_guarda: [
         "O guarda andou perguntando por um estudante magro, de chapéu furado. Tome cuidado, moço.",
         "Ontem um homem da delegacia quis saber quem o senhor era. Eu disse que não conhecia.",

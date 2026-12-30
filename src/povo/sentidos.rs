@@ -63,18 +63,20 @@ pub struct Conduta {
     pub mao_no_bolso: bool,
     pub correndo: bool,
     pub sangue: bool,
+    /// Homem feito pulando na rua, ou passando por cima de uma banca.
+    pub pulando: bool,
 }
 
 impl Conduta {
     /// Quanto enche a suspeita por segundo de visão plena.
     pub fn taxa(&self) -> f32 {
-        1.5 * f32::from(self.machado) + 0.9 * f32::from(self.mao_no_bolso) + 1.2 * f32::from(self.sangue) + 0.15 * f32::from(self.correndo)
+        1.5 * f32::from(self.machado) + 0.9 * f32::from(self.mao_no_bolso) + 1.2 * f32::from(self.sangue) + 0.15 * f32::from(self.correndo) + 0.5 * f32::from(self.pulando)
     }
 
     /// Até onde essa conduta, sozinha, leva a suspeita. Quem só corre chega a ser estranhado,
     /// nunca denunciado: se correr já alarma, ninguém corre.
     pub fn teto(&self) -> f32 {
-        if self.machado || self.mao_no_bolso || self.sangue { 1.0 } else if self.correndo { 0.6 } else { 0.0 }
+        if self.machado || self.mao_no_bolso || self.sangue { 1.0 } else if self.correndo || self.pulando { 0.6 } else { 0.0 }
     }
 
     /// Que ocasião é essa para quem chega à certeza.

@@ -65,6 +65,8 @@ pub struct Falas {
     pub amiga: Vec<String>,
     /// A amiga avisa que a polícia perguntou por ele.
     pub aviso_guarda: Vec<String>,
+    /// Quem vê o jogador agachado na calçada, à toa.
+    pub passando_mal: Vec<String>,
     /// O jogador pede desculpas, e o que ouve.
     pub desculpa: Vec<String>,
     pub desculpa_aceita: Vec<String>,
