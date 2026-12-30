@@ -95,11 +95,13 @@ def main():
         animar.relatorio()
         animar.aplicar(bpy, arm)
     montar.exportar(bpy, [arm, o] + extras, destino, cfg["normal"], animacoes=com_anim, credito=ficha.CREDITO,
-                    face_dupla=getattr(ficha, "FACE_DUPLA", False))
+                    face_dupla=getattr(ficha, "FACE_DUPLA", False), cor_de_vertice=getattr(ficha, "COR_DE_VERTICE", False))
     print("exportado", destino, "%.2f MB" % (os.path.getsize(destino) / 1e6))
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ambiente.TRABALHO, "%s_%s.blend" % (ficha.NOME, nivel)))
     if "--previa" in args:
         arm.hide_render = True
+        if hasattr(ficha, "preparar_previa"):
+            ficha.preparar_previa(bpy)
         posar(bpy, arm, *getattr(ficha, "PREVIA", (None, 0)))
         i = args.index("--previa")
         vistas = args[i + 2].split(",") if len(args) > i + 2 and not args[i + 2].startswith("--") else ("perfil", "34f", "cabeca", "34t")

@@ -106,6 +106,15 @@ fn imagem(lado: usize, formato: TextureFormat, dados: Vec<u8>) -> Image {
     reduzida(lado, formato, dados, None)
 }
 
+/// A mesma imagem, com os níveis de redução que o glTF não traz. Só quadradas de lado potência de
+/// dois e quatro canais de oito bits; das outras, `None`.
+pub fn com_mipmaps(original: &Image, recorte: Option<u8>) -> Option<Image> {
+    let (lado, formato) = (original.width() as usize, original.texture_descriptor.format);
+    let dados = original.data.as_ref()?;
+    (original.height() as usize == lado && lado.is_power_of_two() && dados.len() == lado * lado * 4)
+        .then(|| reduzida(lado, formato, dados.clone(), recorte))
+}
+
 /// Monta a imagem com todos os níveis de redução. Com `recorte`, o alfa de cada nível é
 /// reforçado até cobrir a mesma área que no original: sem isso as folhas rareiam de longe.
 fn reduzida(lado: usize, formato: TextureFormat, mut dados: Vec<u8>, recorte: Option<u8>) -> Image {

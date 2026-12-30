@@ -1,7 +1,7 @@
 """Folha de contato de um ciclo de animação: 8 quadros de perfil, tirados do .glb exportado.
 
 Uso: python -I folha_ciclo.py <arquivo.glb> <clipe> <destino.jpg> [quadros] [amostras] [--sem-arreio]
-         [--vista z,y,largura] [--de-cima] [--34]
+         [--vista z,y,largura] [--de-cima] [--34] [--sem-pelo]
 (--vista: centro do enquadramento e largura em metros, para bichos menores que o cavalo)
 """
 import os
@@ -53,6 +53,10 @@ if __name__ == "__main__":
     if "--sem-arreio" in sys.argv:
         for o in bpy.context.scene.objects:
             if o.name in ("arreio", "duga"):
+                o.hide_render = True
+    if "--sem-pelo" in sys.argv:              # o cão pelado mostra melhor as juntas, e a folha sai rápido
+        for o in bpy.context.scene.objects:
+            if o.name.startswith("pelo"):
                 o.hide_render = True
     act = acao_de(bpy, arm, clipe)
     usar(bpy, arm, act)

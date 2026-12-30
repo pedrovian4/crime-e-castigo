@@ -13,7 +13,7 @@ use bevy::{
 
 use crate::{
     config::Config,
-    povo::bichos::Embarcar,
+    povo::bichos::{Cao, Embarcar, Gesto},
     jogo::jogador::{Assento, Jogador, MoverJogador},
     mundo::mapa::Mapa,
     povo::corpos::Boleeiro,
@@ -118,6 +118,16 @@ fn visitar(
     }
 }
 
+/// Vistas do cão, e o gesto em que cada uma o põe.
+const GESTOS: [(&str, Option<Gesto>); 6] = [
+    ("!cao", None),
+    ("!perfil", None),
+    ("!cheirar", Some(Gesto::Cheirar)),
+    ("!cocar", Some(Gesto::Cocar)),
+    ("!deitar", Some(Gesto::Deitar)),
+    ("!sacudir", Some(Gesto::Sacudir)),
+];
+
 /// Fotografa vistas pedidas na linha de comando: perto do alvo de um lugar, olhando para ele.
 fn espiar(
     mut commands: Commands,
@@ -129,6 +139,7 @@ fn espiar(
     gente: Query<&Transform, (With<Pessoa>, Without<Jogador>)>,
     elenco: Query<(&Personagem, &Transform), Without<Jogador>>,
     boleias: Query<&GlobalTransform, With<Boleeiro>>,
+    mut caes: Query<(&Transform, &mut Cao), Without<Jogador>>,
     assento: Res<Assento>,
     mut embarcar: MessageWriter<Embarcar>,
     mut sair: MessageWriter<AppExit>,
@@ -172,6 +183,12 @@ fn espiar(
         "!gente" => Some((1.9, 0.5, 1.25)),
         // O enésimo do elenco, rosto cheio.
         "!elenco" => Some((0.62, 0.10, 1.55)),
+        // O cão: "!cao" de três quartos, "!perfil" de lado; os outros o põem num gesto.
+        "!cao" => Some((0.85, 0.55, 0.42)),
+        "!perfil" => Some((0.1, 1.25, 0.36)),
+        "!cheirar" | "!deitar" | "!sacudir" => Some((0.75, 1.0, 0.30)),
+        // Do lado da perna que coça.
+        "!cocar" => Some((0.75, -1.0, 0.30)),
         "!corpo" => Some((2.6, 1.0, 0.75)),
         "!lado" => Some((0.3, 3.0, 0.75)),
         "!coche" => Some((1.6, 3.4, 1.15)),
@@ -186,6 +203,8 @@ fn espiar(
         let saida = mapa.rota[0];
         let mut perto: Vec<(Vec3, Quat)> = if ["!coche", "!cavalo", "!carro", "!banco"].contains(&id.as_str()) {
             boleias.iter().map(|b| (b.translation(), b.rotation())).collect()
+        } else if GESTOS.iter().any(|(nome, _)| nome == id) {
+            caes.iter().map(|(c, _)| (c.translation, c.rotation)).collect()
         } else if id == "!elenco" {
             elenco.iter().filter(|(p, _)| p.ficha == *distancia as usize).map(|(_, t)| (t.translation, t.rotation)).collect()
         } else {
@@ -193,6 +212,11 @@ fn espiar(
         };
         perto.sort_by(|a, b| a.0.xz().distance(saida).total_cmp(&b.0.xz().distance(saida)));
         if let Some(&(onde, giro)) = perto.get(if id == "!elenco" { 0 } else { *distancia as usize }) {
+            if let Some((_, Some(gesto))) = GESTOS.iter().find(|(nome, _)| nome == id)
+                && let Some((_, mut cao)) = caes.iter_mut().find(|(c, _)| c.translation == onde)
+            {
+                cao.posar(*gesto);
+            }
             let frente = (giro * Vec3::NEG_Z).xz();
             // A boleia fica dois metros atrás do meio do cavalo.
             let alvo = onde.xz() + frente * match id.as_str() { "!cavalo" => 2.1, "!carro" => 0.9, _ => 0.0 };

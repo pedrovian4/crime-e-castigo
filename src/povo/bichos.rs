@@ -14,8 +14,9 @@ use crate::{
     povo::corpos::Boleeiro,
     povo::gente::{BOLEIA, EIXO, Elenco, RAIO_DA_RODA, Tipo},
     jogo::jogador::{Assento, Jogador, Levado, MoverJogador},
-    atmosfera::luz::Relogio,
+    atmosfera::{clima::Clima, luz::Relogio},
     mundo::mapa::{Colisao, Mapa, Sorte},
+    povo::caes::Canil,
     povo::cavalos::Cavalaria,
     povo::multidao::{AbrirAlas, DETALHE, ENCONTRAO, LONGE, PERTO, Pessoa, canto_de_rua, proxima_esquina},
     jogo::vida::{Comeu, Dicas, Empurrao, Fala, Fase, Fim, Isca, Som, Susto, Viagem, Vida, Voz, dinheiro},
@@ -108,7 +109,7 @@ struct Pata;
 struct Roda;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Humor {
+pub(crate) enum Humor {
     Vagando,
     Parado,
     Latindo,
@@ -116,18 +117,64 @@ enum Humor {
     Seguindo,
 }
 
+/// O que o cão faz da parada.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Gesto {
+    Nada,
+    Cheirar,
+    Cocar,
+    Deitar,
+    Sacudir,
+}
+
+impl Gesto {
+    /// Escolhe o gesto e por quantos segundos o cão fica ali. `calor` e `chuva` vão de 0 a 1.
+    fn novo(calor: f32, chuva: f32, sorte: &mut Sorte) -> (Self, f32) {
+        if chuva > 0.2 && sorte.ate(2) == 0 {
+            return (Self::Sacudir, sorte.entre(2.0, 4.0));
+        }
+        // No calor, cachorro deita; na chuva, não deita na lama.
+        let deita = if chuva > 0.2 { 0.0 } else { 0.18 + 0.35 * calor };
+        match sorte.entre(0.0, 1.0) {
+            x if x < deita => (Self::Deitar, sorte.entre(18.0, 45.0)),
+            x if x < deita + 0.13 => (Self::Cocar, sorte.entre(6.5, 9.0)),
+            x if x < deita + 0.43 => (Self::Cheirar, sorte.entre(3.0, 7.0)),
+            _ => (Self::Nada, sorte.entre(2.0, 7.0)),
+        }
+    }
+}
+
 #[derive(Component)]
-struct Cao {
-    casa: Vec2,
+pub(crate) struct Cao {
+    pub(crate) casa: Vec2,
     alvo: Vec2,
-    humor: Humor,
+    pub(crate) humor: Humor,
     ate: f32,
     fase: f32,
     sorte: Sorte,
     latido: f32,
     afagado: bool,
     /// Comida que alguém jogou e que ele vai buscar.
-    petisco: Option<Vec3>,
+    pub(crate) petisco: Option<Vec3>,
+    /// De onde veio o susto: é disso que ele foge.
+    medo: Vec2,
+    pub(crate) pelagem: usize,
+    /// Metros por segundo neste quadro: é o que dá a andadura.
+    pub(crate) veloz: f32,
+    /// Há quanto tempo está no lugar, e quando foi o último latido.
+    pub(crate) quieto: f32,
+    pub(crate) latiu: f32,
+    pub(crate) gesto: Gesto,
+}
+
+impl Cao {
+    /// Põe o cão num gesto, já no meio dele. É para as fotos de `--ver`.
+    pub(crate) fn posar(&mut self, gesto: Gesto) {
+        if self.gesto != gesto {
+            (self.humor, self.gesto, self.ate) = (Humor::Parado, gesto, f32::MAX);
+            self.quieto = if gesto == Gesto::Sacudir { 0.0 } else { 2.0 };
+        }
+    }
 }
 
 #[derive(Component)]
@@ -186,7 +233,7 @@ fn soltar(
     colisao: Res<Colisao>,
     elenco: Res<Elenco>,
     materiais: Res<Materiais>,
-    cavalaria: Res<Cavalaria>,
+    (cavalaria, canil): (Res<Cavalaria>, Res<Canil>),
     camera: Single<&Transform, With<Camera3d>>,
     mut fauna: ResMut<Fauna>,
 ) {
@@ -236,13 +283,15 @@ fn soltar(
 
     for i in 0..14 {
         let Some(casa) = canto_de_rua(&mapa, &colisao, centro, 8.0, &mut sorte) else { continue };
-        commands.spawn((
-            Mesh3d(elenco.cao[i % elenco.cao.len()].clone()),
-            material(),
+        let mut cao = commands.spawn((
             Transform::from_xyz(casa.x, 0.0, casa.y).with_scale(Vec3::splat(sorte.entre(0.85, 1.15))),
-            VisibilityRange::abrupt(0.0, 120.0),
-            Cao { casa, alvo: casa, humor: Humor::Parado, ate: 0.0, fase: 0.0, sorte: Sorte::nova(i as u64 + 700), latido: 0.0, afagado: false, petisco: None },
+            Visibility::default(),
+            Cao { casa, alvo: casa, humor: Humor::Parado, ate: 0.0, fase: 0.0, sorte: Sorte::nova(i as u64 + 700), latido: 0.0, afagado: false, petisco: None, medo: casa, pelagem: i, veloz: 0.0, quieto: 0.0, latiu: -9.0, gesto: Gesto::Nada },
         ));
+        // O corpo de verdade quem dá é `caes.rs`.
+        if !canil.ativo() {
+            cao.insert((Mesh3d(elenco.cao[i % elenco.cao.len()].clone()), material(), VisibilityRange::abrupt(0.0, 120.0)));
+        }
     }
 
     for _ in 0..10 {
@@ -583,6 +632,7 @@ fn levar(
 
 fn vadiar(
     tempo: Res<Time>,
+    (canil, clima): (Res<Canil>, Res<Clima>),
     mapa: Res<Mapa>,
     colisao: Res<Colisao>,
     fim: Res<Fim>,
@@ -591,6 +641,8 @@ fn vadiar(
     mut vida: ResMut<Vida>,
     jogador: Single<(&Jogador, &Transform)>,
     mut caes: Query<(&mut Cao, &mut Transform), Without<Jogador>>,
+    gente: Query<&Transform, (With<Pessoa>, Without<Cao>, Without<Jogador>)>,
+    mut ocupados: Local<Vec<(Vec2, f32, usize)>>,
     mut sons: MessageWriter<Som>,
     mut sustos: MessageReader<Susto>,
     mut iscas: MessageReader<Isca>,
@@ -607,6 +659,9 @@ fn vadiar(
     let (sen, cos) = jogador.guinada.sin_cos();
     let frente = Vec2::new(-sen, -cos);
     let correndo = jogador.velocidade.length() > ENCONTRAO;
+    // Quem ocupa lugar por perto, e o espaço que um cão deixa em volta: gente e os outros cães.
+    ocupados.clear();
+    ocupados.extend(gente.iter().map(|t| (t.translation.xz(), 0.55, usize::MAX)).chain(caes.iter().map(|(c, t)| (t.translation.xz(), 0.75, c.pelagem))).filter(|o| o.0.distance_squared(aqui) < 45.0 * 45.0));
     for (mut c, mut t) in &mut caes {
         let pos = t.translation.xz();
         let d = pos.distance(aqui);
@@ -621,18 +676,18 @@ fn vadiar(
             continue;
         }
         // Pedrada, vidro quebrado, grito: o cão some. Comida no chão: ele vem.
-        if sustos.iter().any(|s| s.em.xz().distance(pos) < s.raio) {
-            (c.humor, c.ate, c.latido, c.petisco) = (Humor::Fugindo, agora + 5.0, 0.0, None);
+        if let Some(susto) = sustos.iter().find(|s| s.em.xz().distance(pos) < s.raio) {
+            (c.humor, c.ate, c.latido, c.petisco, c.medo) = (Humor::Fugindo, agora + 5.0, 0.0, None, susto.em.xz());
         } else if let Some(isca) = iscas.iter().find(|i| i.0.xz().distance(pos) < 18.0).filter(|_| matches!(c.humor, Humor::Vagando | Humor::Parado)) {
             (c.humor, c.alvo, c.petisco) = (Humor::Vagando, isca.0.xz(), Some(isca.0));
         }
         // Gente correndo perto assusta ou atiça, conforme o cão.
         if correndo && d < 5.0 && matches!(c.humor, Humor::Vagando | Humor::Parado) {
             c.humor = if c.sorte.ate(2) == 0 { Humor::Latindo } else { Humor::Fugindo };
-            c.ate = agora + 5.0;
+            (c.ate, c.medo) = (agora + 5.0, aqui);
         }
         if correndo && d < 0.7 && c.humor != Humor::Fugindo {
-            (c.humor, c.ate, c.latido) = (Humor::Fugindo, agora + 5.0, 0.0);
+            (c.humor, c.ate, c.latido, c.medo) = (Humor::Fugindo, agora + 5.0, 0.0, aqui);
         }
         if c.humor != Humor::Vagando && c.humor != Humor::Parado && agora >= c.ate {
             (c.humor, c.alvo) = (Humor::Vagando, c.casa);
@@ -648,23 +703,38 @@ fn vadiar(
                 }
                 (pos, 0.0)
             }
-            Humor::Vagando => (c.alvo, 1.5),
+            // Perto, vai a passo; com chão pela frente, no trote leve de quem tem para onde ir.
+            Humor::Vagando => (c.alvo, if c.alvo.distance(pos) > 4.0 { 2.0 } else { 1.0 }),
             Humor::Latindo => (aqui + (pos - aqui).normalize_or(Vec2::X) * 2.2, 4.6),
-            Humor::Fugindo => (pos + (pos - aqui).normalize_or(Vec2::X) * 6.0, 5.6),
-            Humor::Seguindo => (aqui - frente * 1.3 + frente.perp() * 0.9, if d > 5.0 { 5.4 } else { 2.6 }),
+            Humor::Fugindo => (pos + (pos - c.medo).normalize_or(Vec2::X) * 6.0, 5.6),
+            Humor::Seguindo => (aqui - frente * 1.3 + frente.perp() * 0.9, (jogador.velocidade.length() + (d - 2.0) * 1.2).clamp(1.0, 5.6)),
         };
+        if c.humor != Humor::Parado {
+            c.gesto = Gesto::Nada;
+        }
         let falta = alvo - pos;
         let distancia = falta.length();
         let mut olhar = if c.humor == Humor::Latindo { aqui - pos } else { falta };
-        if distancia > 0.25 && rapidez > 0.0 {
-            let novo = colisao.resolver(pos + falta / distancia * (rapidez * dt).min(distancia), 0.25);
+        // Chegando, freia; saindo, pega velocidade. Quem segue não se incomoda com meio metro.
+        let folga = if c.humor == Humor::Seguindo && c.veloz < 0.1 { 1.0 } else { 0.25 };
+        let quer = if distancia > folga { rapidez.min(0.35 + distancia * 2.5) } else { 0.0 };
+        c.veloz += (quer - c.veloz).clamp(-14.0 * dt, 7.0 * dt);
+        c.quieto = if quer > 0.0 || c.humor == Humor::Latindo { 0.0 } else { c.quieto + dt };
+        if distancia > folga && rapidez > 0.0 {
+            // Anda para onde aponta: faz a curva em vez de girar no lugar.
+            let nariz = (t.rotation * Vec3::NEG_Z).xz().normalize_or(falta / distancia);
+            let reto = nariz.dot(falta / distancia);
+            let rumo = if distancia < 0.8 { falta / distancia } else { nariz };
+            let passo = c.veloz * reto.max(0.15) * dt;
+            let novo = colisao.resolver(pos + rumo * passo.min(distancia), 0.25);
             let andou = novo.distance(pos);
             c.fase += andou * 9.0;
             // Parede no caminho: desiste e escolhe outro rumo.
-            if andou < rapidez * dt * 0.3 && c.humor == Humor::Vagando {
+            if andou < passo * 0.3 && c.humor == Humor::Vagando {
                 (c.humor, c.ate) = (Humor::Parado, agora + 0.5);
             }
-            t.translation = Vec3::new(novo.x, c.fase.sin().abs() * 0.05, novo.y);
+            t.translation = Vec3::new(novo.x, if canil.ativo() { 0.0 } else { c.fase.sin().abs() * 0.05 }, novo.y);
+            c.veloz = c.veloz.min(andou / dt + 0.3);
         } else if let Some(petisco) = c.petisco.take().filter(|_| c.humor == Humor::Vagando) {
             // Comeu da mão de alguém: agora anda atrás dele.
             comidos.write(Comeu(petisco));
@@ -674,17 +744,24 @@ fn vadiar(
                 vida.pesar(1.5);
             }
         } else if c.humor == Humor::Vagando {
-            (c.humor, c.ate) = (Humor::Parado, agora + c.sorte.entre(2.0, 7.0));
+            let (gesto, espera) = Gesto::novo(clima.abafo, clima.ar.chuva, &mut c.sorte);
+            (c.humor, c.gesto, c.ate) = (Humor::Parado, gesto, agora + espera);
             olhar = Vec2::ZERO;
+        }
+        let folga = afasta(pos, c.pelagem, &ocupados);
+        if folga != Vec2::ZERO {
+            let novo = colisao.resolver(t.translation.xz() + folga * 0.9 * dt, 0.25);
+            (t.translation.x, t.translation.z) = (novo.x, novo.y);
+            c.veloz = c.veloz.max(0.5 * folga.length());
         }
         if c.humor == Humor::Latindo || (c.humor == Humor::Fugindo && c.latido == 0.0) {
             if agora >= c.latido {
-                c.latido = agora + c.sorte.entre(0.9, 1.6);
+                (c.latido, c.latiu) = (agora + c.sorte.entre(0.9, 1.6), agora);
                 sons.write(Som::em("latido", t.translation + Vec3::Y * 0.4, 1.3));
             }
         }
         if olhar.length_squared() > 1e-4 {
-            let salto = if c.humor == Humor::Latindo { ((agora * 9.0).sin() * 0.12).max(0.0) } else { 0.0 };
+            let salto = if c.humor == Humor::Latindo && !canil.ativo() { ((agora * 9.0).sin() * 0.12).max(0.0) } else { 0.0 };
             let giro = Quat::from_rotation_y(f32::atan2(-olhar.x, -olhar.y)) * Quat::from_rotation_x(salto);
             t.rotation = t.rotation.slerp(giro, (8.0 * dt).min(1.0));
         }
@@ -706,6 +783,17 @@ fn vadiar(
             }
         }
     }
+}
+
+/// Para onde um cão se afasta de quem está em cima dele; no máximo 1. `eu` é o número
+/// dele na lista: não conta, e diz para que lado sai se outro estiver exatamente no mesmo ponto.
+fn afasta(pos: Vec2, eu: usize, ocupados: &[(Vec2, f32, usize)]) -> Vec2 {
+    let soma: Vec2 = ocupados
+        .iter()
+        .filter(|(o, raio, quem)| *quem != eu && o.distance_squared(pos) < raio * raio)
+        .map(|(o, raio, _)| (pos - *o).normalize_or(Vec2::from_angle(eu as f32 * 2.4)) * (1.0 - o.distance(pos) / raio))
+        .sum();
+    (soma * 2.0).clamp_length_max(1.0)
 }
 
 fn revoar(
@@ -834,5 +922,26 @@ fn saltar(
         } else {
             t.translation.y = 0.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn caes_no_mesmo_ponto_se_separam() {
+        let mut onde = [Vec2::ZERO, Vec2::ZERO, Vec2::new(0.1, 0.0)];
+        for _ in 0..180 {
+            let lista: Vec<_> = onde.iter().enumerate().map(|(i, p)| (*p, 0.75, i)).collect();
+            for (i, p) in onde.iter_mut().enumerate() {
+                *p += afasta(*p, i, &lista) * 0.9 / 60.0;
+            }
+        }
+        for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+            assert!(onde[a].distance(onde[b]) > 0.6, "{onde:?}");
+        }
+        // Sozinho, fica onde está.
+        assert_eq!(afasta(Vec2::ONE, 0, &[(Vec2::ONE, 0.75, 0)]), Vec2::ZERO);
     }
 }

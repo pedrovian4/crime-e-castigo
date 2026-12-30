@@ -67,3 +67,19 @@ Descartados sem baixar, por licença: o cavalo do 0 A.D. e "Mossy Horse Statue" 
 ## Ferramentas
 
 Não entram nos arquivos entregues: Blender como módulo `bpy` (GPL), pygltflib, Pillow e NumPy.
+
+# Créditos do cão (`cao.glb`, `cao_longe.glb`)
+
+| Item | Autor | Licença | Origem |
+|---|---|---|---|
+| "Dog Base Mesh" | Vert_x | CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ | https://sketchfab.com/3d-models/dog-base-mesh-b051a00e731b4e8fbfebde9893ae97a6 |
+
+Linha de crédito, **obrigatória** onde o jogo listar créditos:
+
+> Cão baseado em "Dog Base Mesh", de Vert_x (https://sketchfab.com/3d-models/dog-base-mesh-b051a00e731b4e8fbfebde9893ae97a6), licença CC BY 4.0, modificado.
+
+A mesma informação vai em inglês no `asset.copyright` dos dois arquivos. A licença está escrita dentro do arquivo de origem (`asset.extras.license`), e o resultado de busca da página do Sketchfab também a dá como Creative Commons Attribution, em 30/12/2026. O montador recusa a base se o arquivo não disser CC-BY-4.0.
+
+Usadas só as posições e os triângulos. Mudou, por script (`ferramentas/bichos/ficha_cao.py`): remalha, focinho, crânio, tronco e barriga, olhos, nariz e boca esculpidos, UV, texturas, pelo em cascas e tufos, orelhas em pé, esqueleto, pesos e os clipes `andar`, `trote`, `galope`, `parado`, `sentado`, `cheirar`, `cocar`, `deitado` e `sacudir`.
+
+Para refazer, da raiz do projeto: `dados-gente/venv/bin/python -I ferramentas/bichos/fazer.py cao perto` e depois `cao longe`. O resultado se confere com `ferramentas/bichos/patas.py assets/bichos/cao.glb`, que falha se alguma pata apoiada escorregar mais de 1 cm.

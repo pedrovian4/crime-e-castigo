@@ -272,7 +272,7 @@ def pele(bpy, o, arm, so=None, passos=2):
     return W
 
 
-def exportar(bpy, objetos, destino, tangentes, animacoes=False, credito=None, face_dupla=None):
+def exportar(bpy, objetos, destino, tangentes, animacoes=False, credito=None, face_dupla=None, cor_de_vertice=False):
     bpy.context.view_layer.update()
     for x in bpy.context.scene.objects:
         x.select_set(x in objetos)
@@ -283,7 +283,7 @@ def exportar(bpy, objetos, destino, tangentes, animacoes=False, credito=None, fa
         export_cameras=False, export_lights=False, export_extras=False,
         export_image_format="AUTO", export_materials="EXPORT", export_tangents=tangentes,
         export_texcoords=True, export_normals=True, export_all_influences=False, export_influence_nb=4,
-        export_def_bones=False, export_rest_position_armature=True, export_vertex_color="NONE",
+        export_def_bones=False, export_rest_position_armature=True, export_vertex_color="ACTIVE" if cor_de_vertice else "NONE",
         export_draco_mesh_compression_enable=False, export_meshopt_compression_enable=False,
         export_use_gltfpack=False, export_attributes=False, export_leaf_bone=False,
         export_animation_mode="NLA_TRACKS", export_force_sampling=True, export_optimize_animation_size=False,
@@ -301,7 +301,7 @@ def consertar_glb(caminho, credito=None, face_dupla=None):
         if m.name in MATERIAIS_MASK:
             m.alphaMode = "MASK"
             m.alphaCutoff = 0.5
-            m.doubleSided = True
+            m.doubleSided = m.name != "pelo"     # as cascas do pelo só se veem de fora
         else:
             m.alphaMode = None
             m.alphaCutoff = None
@@ -314,6 +314,11 @@ def consertar_glb(caminho, credito=None, face_dupla=None):
     for m in g.materials:
         if m.name == "pelagem":
             m.doubleSided = (not tem_placas) if face_dupla is None else face_dupla
+    # as cascas do pelo não têm mapa de normais: a tangente seria peso morto em cada vértice
+    for m in g.meshes:
+        for p in m.primitives:
+            if g.materials[p.material].name == "pelo":
+                p.attributes.TANGENT = None
     g.extensionsUsed = []
     g.extensionsRequired = []
     from pygltflib import Asset
@@ -321,7 +326,7 @@ def consertar_glb(caminho, credito=None, face_dupla=None):
     g.save(caminho, asset=Asset(generator="ferramentas/bichos (Blender glTF + pygltflib)", copyright=credito or CREDITO))
 
 
-MATERIAIS_MASK = {"crina"}
+MATERIAIS_MASK = {"crina", "pelo"}
 CREDITO = ('Based on "Horse" by DinoReplicas (https://sketchfab.com/3d-models/free-horse-3d-model-e4ebd72418bb4256b04d0adca6324cdd), '
            "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), modified: remeshed, reshaped, retextured, rigged and animated.")
 
