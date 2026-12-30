@@ -1,5 +1,6 @@
 //! O que se joga: Raskólnikov, as mãos, as conversas, a sobrevivência e a história.
 
+pub mod casaco;
 pub mod coisas;
 pub mod conversa;
 pub mod eu;

@@ -182,6 +182,7 @@ impl Intencao {
     pub fn tomar_menu(&mut self) -> Navegacao {
         let lido = Navegacao { confirmar: self.interagir, escolha: self.escolha, passo: self.menu, voltar: self.voltar || self.alternativa };
         (self.interagir, self.alternativa, self.usar, self.atirar) = (false, false, false, false);
+        (self.escolha, self.seguro, self.solto) = (None, default(), default());
         (self.guardar, self.empurrar, self.hora, self.viagem) = (false, false, false, 0);
         lido
     }
@@ -339,7 +340,7 @@ fn ler(
     // No roteiro, `botão*segundos` segura o botão; `w`, `a`, `s`, `d`, `correr` e `devagar` andam,
     // e `gira<graus>` e `mira<graus>` viram o olhar por igual ao longo desse tempo.
     let seguros_no_roteiro: Vec<(&str, f32)> =
-        config.toques.iter().map(|(quando, botao)| (*quando, toque(botao))).filter(|(quando, (_, dura))| *quando <= agora && agora < *quando + *dura).map(|(_, t)| t).collect();
+        config.toques.iter().map(|(quando, botao)| (*quando, toque(botao))).filter(|(quando, (_, dura))| *quando <= agora && agora < *quando + dura.max(dt)).map(|(_, (nome, dura))| (nome, dura.max(dt))).collect();
     for &(nome, dura) in &seguros_no_roteiro {
         let graus = |prefixo: &str| nome.strip_prefix(prefixo).and_then(|g| g.parse::<f32>().ok()).map(|g| g.to_radians() * dt / dura);
         match nome {

@@ -7,6 +7,7 @@
 use std::f32::consts::PI;
 
 use bevy::{camera::visibility::RenderLayers, light::NotShadowCaster, mesh::skinning::SkinnedMesh, prelude::*};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     mundo::cidade::{Cena, Materiais},
@@ -14,6 +15,7 @@ use crate::{
     povo::corpos::{CAMADA_DE_SOMBRA, Corpos, Junta, escrever_pose},
     povo::esqueleto::{Animo, MAX_ELOS, Mao, repouso},
     povo::multidao::Pessoa,
+    jogo::casaco::{Lugar, Marcas, Peca},
     jogo::jogador::{ALTURA_OLHOS, Jogador, MoverJogador, volta},
     jogo::vida::Vida,
     mundo::mapa::Colisao,
@@ -24,7 +26,7 @@ use crate::{
 const RECUO: f32 = 0.15;
 
 /// O que cabe numa mão.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Item {
     Maca,
     Pao,
@@ -34,10 +36,17 @@ pub enum Item {
     Machado,
     Moeda,
     Peixe,
+    /// O relógio de prata do pai.
+    Relogio,
+    Lebre,
+    /// O laço de crina, para lebre.
+    Laco,
 }
 
 impl Item {
-    pub const TODOS: [Item; 8] = [Item::Maca, Item::Pao, Item::Repolho, Item::Garrafa, Item::Pedra, Item::Machado, Item::Moeda, Item::Peixe];
+    pub const TODOS: [Item; 11] = [
+        Item::Maca, Item::Pao, Item::Repolho, Item::Garrafa, Item::Pedra, Item::Machado, Item::Moeda, Item::Peixe, Item::Relogio, Item::Lebre, Item::Laco,
+    ];
 
     pub fn nome(self) -> &'static str {
         match self {
@@ -49,6 +58,32 @@ impl Item {
             Item::Machado => "o machado",
             Item::Moeda => "a moeda",
             Item::Peixe => "o peixe",
+            Item::Relogio => "o relógio",
+            Item::Lebre => "a lebre",
+            Item::Laco => "o laço",
+        }
+    }
+
+    /// O que ele pensa ao olhar a peça de perto.
+    pub fn exame(self, marcas: Marcas) -> String {
+        let frase = match self {
+            Item::Maca => "Uma maçã pequena, machucada de um lado.",
+            Item::Pao => "Pão preto de ontem. Duro por fora, azedo por dentro.",
+            Item::Repolho => "Um repolho. Dá sopa para três dias, se houver panela.",
+            Item::Garrafa => "Vazia. Ainda cheira a vodca barata.",
+            Item::Pedra => "Uma pedra do calçamento. Cabe na mão e pesa.",
+            Item::Machado if marcas.sangue => "O cabo está pegajoso. Não sai com a manga.",
+            Item::Machado => "O machado do zelador. Cego de um lado, pesado na cabeça.",
+            Item::Moeda => "Um copeque de cobre, gasto.",
+            Item::Peixe => "Uma perca do canal. O olho já está baço.",
+            Item::Relogio => "O relógio do pai. Prata gasta, um globo gravado na tampa. Por dentro, as iniciais dele.",
+            Item::Lebre => "Ainda quente. Vinte e cinco copeques na Siénnaia.",
+            Item::Laco => "Crina trançada, um nó corrediço. Fiz no escuro, de cabeça.",
+        };
+        match (marcas.furtada, marcas.molhada) {
+            (true, _) => format!("{frase} Não é meu."),
+            (false, true) => format!("{frase} Está encharcado."),
+            _ => frase.into(),
         }
     }
 
@@ -60,7 +95,7 @@ impl Item {
     pub fn sustento(self) -> Option<f32> {
         match self {
             Item::Maca => Some(8.0),
-            Item::Pao => Some(22.0),
+            Item::Pao => Some(26.0),
             Item::Peixe => Some(14.0),
             _ => None,
         }
@@ -77,6 +112,9 @@ impl Item {
             Item::Garrafa => 0.9,
             Item::Repolho => 1.0,
             Item::Machado => 1.6,
+            Item::Relogio => 0.12,
+            Item::Lebre => 2.2,
+            Item::Laco => 0.03,
         }
     }
 
@@ -91,6 +129,8 @@ impl Item {
             Item::Machado => 0.02,
             Item::Moeda => 0.004,
             Item::Peixe => 0.04,
+            Item::Relogio | Item::Laco => 0.008,
+            Item::Lebre => 0.07,
         }
     }
 
@@ -116,6 +156,10 @@ impl Item {
             Item::Pao => Transform::from_xyz(0.034, 0.0, 0.0),
             Item::Repolho => Transform::from_xyz(0.07, 0.0, 0.02),
             Item::Moeda => Transform::from_xyz(0.012, 0.05, 0.02).with_rotation(Quat::from_rotation_z(PI * 0.5)),
+            Item::Relogio => Transform::from_xyz(0.022, 0.03, 0.01).with_rotation(Quat::from_rotation_z(PI * 0.5)),
+            // Pelas patas de trás, o corpo pendurado.
+            Item::Lebre => Transform::from_xyz(0.015, -0.02, 0.0),
+            Item::Laco => Transform::from_xyz(0.02, 0.0, 0.0).with_rotation(Quat::from_rotation_z(PI * 0.5)),
         }
     }
 
@@ -127,6 +171,8 @@ impl Item {
             Item::Maca | Item::Pedra => 0.52,
             Item::Pao => 0.42,
             Item::Repolho => 0.22,
+            Item::Relogio => 0.6,
+            Item::Lebre | Item::Laco => 0.9,
             Item::Moeda => 0.85,
         }
     }
@@ -163,6 +209,27 @@ impl Item {
                 peca(&mut c, &m.tufo, Vec3::ZERO, Vec3::new(0.05, 0.08, 0.24), reto, cor(0.50, 0.54, 0.56));
                 peca(&mut c, &m.cone, Vec3::new(0.0, 0.0, -0.17), Vec3::new(0.012, 0.07, 0.08), Quat::from_rotation_x(PI * 0.5), cor(0.40, 0.44, 0.46));
             }
+            Item::Relogio => {
+                peca(&mut c, &m.cilindro, Vec3::ZERO, Vec3::new(0.046, 0.011, 0.046), reto, cor(0.66, 0.66, 0.62));
+                peca(&mut c, &m.cilindro, Vec3::new(0.0, 0.0, 0.028), Vec3::new(0.010, 0.006, 0.014), reto, cor(0.55, 0.55, 0.50));
+            }
+            Item::Lebre => {
+                let pelo = cor(0.42, 0.34, 0.25);
+                peca(&mut c, &m.tufo, Vec3::new(0.0, -0.22, 0.0), Vec3::new(0.11, 0.36, 0.13), reto, pelo);
+                peca(&mut c, &m.tufo, Vec3::new(0.0, -0.43, 0.02), Vec3::new(0.075, 0.10, 0.085), reto, pelo);
+                for lado in [-1.0, 1.0] {
+                    peca(&mut c, &m.tufo, Vec3::new(0.018 * lado, -0.50, -0.02), Vec3::new(0.020, 0.11, 0.035), reto, cor(0.36, 0.29, 0.22));
+                    peca(&mut c, &m.cilindro, Vec3::new(0.02 * lado, -0.02, 0.0), Vec3::new(0.022, 0.12, 0.022), reto, pelo);
+                }
+            }
+            Item::Laco => {
+                let crina = cor(0.13, 0.11, 0.09);
+                for k in 0..10 {
+                    let a = k as f32 / 10.0 * 2.0 * PI;
+                    peca(&mut c, &m.cubo, Vec3::new(a.cos() * 0.04, 0.0, a.sin() * 0.04), Vec3::new(0.027, 0.005, 0.005), Quat::from_rotation_y(-a + PI * 0.5), crina);
+                }
+                peca(&mut c, &m.cubo, Vec3::new(0.06, 0.0, 0.0), Vec3::new(0.05, 0.004, 0.004), reto, crina);
+            }
         }
         c.malha()
     }
@@ -170,7 +237,7 @@ impl Item {
 
 /// As malhas das peças, feitas uma vez.
 #[derive(Resource)]
-pub struct Itens(Vec<Handle<Mesh>>);
+pub struct Itens(Vec<Handle<Mesh>>, Handle<Mesh>);
 
 impl Itens {
     pub fn malha(&self, item: Item) -> Handle<Mesh> {
@@ -190,6 +257,8 @@ pub enum Gesto {
     Oferecer,
     /// O que está na mão sobe e desce com força.
     Golpe,
+    /// A mão vai a um lugar do casaco e volta.
+    Bolso(Lugar),
 }
 
 impl Gesto {
@@ -201,6 +270,7 @@ impl Gesto {
             Gesto::Atirar => 0.5,
             Gesto::Oferecer => 1.6,
             Gesto::Golpe => 0.6,
+            Gesto::Bolso(lugar) => lugar.demora(),
         }
     }
 }
@@ -209,9 +279,28 @@ impl Gesto {
 #[derive(Resource, Default)]
 pub struct Maos {
     pub segura: Option<Item>,
-    /// O que vai nos bolsos do casaco; o último guardado sai primeiro.
-    pub bolso: Vec<Item>,
+    /// O que a peça da mão carrega da sua história.
+    pub marcas: Marcas,
     gesto: Option<(Gesto, f32)>,
+    /// O casaco aberto, de 0 a 1.
+    pub aberto: f32,
+    /// Onde a mão aponta dentro do casaco aberto, e o lugar que isso escolhe.
+    pub cursor: Vec2,
+    pub lugar: Lugar,
+    /// O que se pediu com o casaco aberto, até `coisas.rs` atender.
+    pub pedido: Option<Pedido>,
+    /// Desde quando a peça está diante dos olhos.
+    pub examina: Option<f32>,
+    /// O que escapou da mão e ainda vai ao chão.
+    pub cair: Vec<Item>,
+}
+
+/// O que os botões pedem com o casaco aberto.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pedido {
+    Pegar,
+    Guardar,
+    Examinar,
 }
 
 impl Maos {
@@ -231,6 +320,18 @@ impl Maos {
     pub fn ocupadas(&self, agora: f32) -> bool {
         self.fase(agora).is_some()
     }
+
+    /// A peça da mão direita, com as marcas dela.
+    pub fn peca(&self) -> Option<Peca> {
+        self.segura.map(|item| Peca { item, marcas: self.marcas })
+    }
+
+    /// Põe (ou tira) a peça da mão direita; devolve a que estava.
+    pub fn trocar(&mut self, peca: Option<Peca>) -> Option<Peca> {
+        let antes = self.peca();
+        (self.segura, self.marcas) = (peca.map(|p| p.item), peca.map(|p| p.marcas).unwrap_or_default());
+        antes
+    }
 }
 
 /// Um dedo: a junta, a rotação de repouso e o eixo (no referencial dela) em que se fecha.
@@ -249,6 +350,10 @@ pub struct MeuCorpo {
     dedos: [Vec<Dedo>; 2],
     /// A peça na mão direita.
     na_mao: Entity,
+    /// As peças que aparecem na boca dos bolsos com o casaco aberto.
+    bolsos: Vec<Entity>,
+    /// As duas abas do casaco, vistas por dentro.
+    abas: [Entity; 2],
     mostrando: Option<Item>,
     /// Encaixe de uma peça na mão direita, no referencial do nó da mão.
     pega: Transform,
@@ -273,7 +378,18 @@ pub fn plugin(app: &mut App) {
 }
 
 fn moldar(mut commands: Commands, moldes: Res<Moldes>, mut malhas: ResMut<Assets<Mesh>>, config: Res<Config>, mut maos: ResMut<Maos>) {
-    commands.insert_resource(Itens(Item::TODOS.map(|item| malhas.add(item.malha(&moldes))).to_vec()));
+    // A aba do casaco vista por dentro: o forro escuro, a boca do bolso e a costura da beirada.
+    let mut aba = Construtor::default();
+    // Os moldes assentam na base: a aba vai de -0,30 a +0,26 em volta do seu centro.
+    let forro = cor(0.21, 0.18, 0.15);
+    for (pos, tamanho, tinta) in [
+        (Vec3::new(0.0, -0.30, 0.0), Vec3::new(0.30, 0.56, 0.010), forro),
+        (Vec3::new(0.02, -0.075, 0.007), Vec3::new(0.17, 0.012, 0.006), cor(0.05, 0.045, 0.04)),
+        (Vec3::new(-0.142, -0.30, 0.007), Vec3::new(0.012, 0.56, 0.006), cor(0.30, 0.26, 0.21)),
+    ] {
+        aba.molde(&moldes.cubo, Transform { translation: pos, scale: tamanho, ..default() }, |p: Vec3| tom(tinta, 0.8 + 0.25 * (p.y + 0.5).clamp(0.0, 1.0)));
+    }
+    commands.insert_resource(Itens(Item::TODOS.map(|item| malhas.add(item.malha(&moldes))).to_vec(), malhas.add(aba.malha())));
     maos.segura = config.mao.as_deref().and_then(Item::de);
 }
 
@@ -376,12 +492,16 @@ fn encorpar(
     let na_mao = commands
         .spawn((ChildOf(armacoes[0][esqueleto.maos[1]]), pega, Mesh3d(itens.malha(Item::Pedra)), MeshMaterial3d(materiais.liso.clone()), Visibility::Hidden))
         .id();
+    let bolsos = (0..12).map(|_| commands.spawn((ChildOf(raiz), Transform::IDENTITY, Mesh3d(itens.malha(Item::Pedra)), MeshMaterial3d(materiais.liso.clone()), NotShadowCaster, Visibility::Hidden)).id()).collect();
+    let abas = [0, 1].map(|_| commands.spawn((ChildOf(raiz), Transform::IDENTITY, Mesh3d(itens.1.clone()), MeshMaterial3d(materiais.liso.clone()), NotShadowCaster, Visibility::Hidden)).id());
     let juntas = armacoes.map(|nos| esqueleto.elos.iter().map(|elo| nos[elo.no]).collect());
     commands.entity(raiz).insert(MeuCorpo {
         molde: indice,
         juntas,
         dedos,
         na_mao,
+        bolsos,
+        abas,
         mostrando: None,
         pega,
         base: bases,
@@ -510,20 +630,32 @@ fn viver(
     let mut pose = esqueleto.postura(&animo);
     // Primeiro vira a cabeça, depois o peito; os pés só quando o pescoço não dá mais.
     pose.peito = Quat::from_rotation_y(0.45 * virada) * pose.peito;
-    pose.cabeca = Quat::from_rotation_y(virada) * Quat::from_rotation_x(-jogador.arfagem * 0.8);
+    let mira = jogador.mira();
+    pose.cabeca = Quat::from_rotation_y(virada) * Quat::from_rotation_x(-mira * 0.8);
 
     // As mãos. O que se segura fica à vista, embaixo e à direita, e acompanha um pouco o olhar.
     let balanco = camera.translation.y - ALTURA_OLHOS;
     let avanco = jogador.avanco().length();
-    let olhar = Olhar::novo((jogador.arfagem * 0.75).clamp(-0.9, 0.5), balanco, virada, avanco);
-    let direto = Olhar::novo(jogador.arfagem, balanco, virada, avanco);
+    let olhar = Olhar::novo((mira * 0.75).clamp(-0.9, 0.5), balanco, virada, avanco);
+    let direto = Olhar::novo(mira, balanco, virada, avanco);
+    // Com o casaco aberto, cada lugar tem um ponto diante dos olhos; fechado, a mão vai ao quadril.
+    let aberto = amaciar(maos.aberto);
+    let na_vista = |lugar: Lugar, k: usize| {
+        let a = lugar.ancora();
+        direto.ponto(0.21 * a.x + 0.06 * k as f32 * a.x.signum(), -0.05 + 0.13 * a.y, 0.46)
+    };
+    let no_corpo = |lugar: Lugar| match lugar {
+        Lugar::Direito => Vec3::new(-0.19, 0.93, RECUO - 0.08),
+        Lugar::Esquerda => Vec3::new(0.16, 1.05, RECUO + 0.16),
+        _ => Vec3::new(0.11, 1.12, RECUO + 0.04),
+    };
     let parado = jogador.rapidez < 0.25;
     let corre = ((jogador.rapidez - 2.6) / 1.2).clamp(0.0, 1.0);
     let livres = maos.segura.is_none() && !maos.ocupadas(agora);
     corpo.quieto = if parado && livres && !jogador.virando() { corpo.quieto + dt } else { 0.0 };
 
     // A mão que carrega fica um pouco para trás do olhar, tanto mais quanto pesa a peça.
-    let agora_olha = Vec2::new(jogador.guinada, jogador.arfagem);
+    let agora_olha = Vec2::new(jogador.guinada, mira);
     let girou = Vec2::new(volta(corpo.olhava.x, agora_olha.x), agora_olha.y - corpo.olhava.y) / dt;
     corpo.olhava = agora_olha;
     let alisa = 1.0 - (-9.0 * dt).exp();
@@ -550,7 +682,20 @@ fn viver(
     let pousada = maos.segura.is_some_and(|i| i.aperto() < 0.6);
     let segurando = if pousada { (olhar.rumo(-0.25, 0.30, 0.9), olhar.rumo(-0.45, 0.9, -0.2)) } else { (olhar.rumo(-0.20, 0.45, 0.85), olhar.rumo(-0.95, 0.25, -0.1)) };
     let mut vira: [(Vec3, Vec3); 2] = [segurando; 2];
-    if !maos.ocupadas(agora) {
+    if aberto > 0.02 {
+        // A esquerda segura a aba; a direita paira sobre o lugar apontado, ou traz a peça aos olhos.
+        let solta = esqueleto.punho(&pose, 0);
+        alvo[0] = Some(solta.lerp(direto.ponto(-0.27, -0.17, 0.30), aberto));
+        vira[0] = (direto.rumo(0.5, 0.6, 0.5), direto.rumo(0.9, 0.0, -0.3));
+        fecho_esquerdo = 0.7;
+        let paira = if maos.examina.is_some() { direto.ponto(0.03, -0.06, 0.27) } else { na_vista(maos.lugar, 0) + direto.rumo(0.05, -0.04, -0.10) };
+        let de = alvo[1].unwrap_or_else(|| esqueleto.punho(&pose, 1));
+        alvo[1] = Some(de.lerp(paira, aberto) + tremor);
+        if maos.segura.is_none() {
+            vira[1] = (direto.rumo(-0.2, 0.5, 0.8), direto.rumo(-0.3, -0.8, 0.3));
+            fecho = 0.25;
+        }
+    } else if !maos.ocupadas(agora) {
         match descanso(parede, a_um_braco, corpo.quieto, livres, parado) {
             Descanso::Soltas => {}
             Descanso::Parede(d) => {
@@ -593,6 +738,11 @@ fn viver(
                 // A mão vai de palma para baixo, dedos apontados à peça.
                 let ate_la = (no_modelo - direto.olho).normalize_or(Vec3::Z);
                 vira[1] = (ate_la + Vec3::Y * 0.25, Vec3::NEG_Y + ate_la * 0.4);
+            }
+            Gesto::Bolso(onde) => {
+                let la = if aberto > 0.5 { na_vista(onde, 0) } else { no_corpo(onde) };
+                alvo[1] = Some(descanso.lerp(la, vai_e_volta(t, 0.4, 0.6)));
+                fecho = aperto.max(0.45);
             }
             Gesto::Empurrar => {
                 let ida = vai_e_volta(t, 0.35, 0.55);
@@ -681,6 +831,48 @@ fn viver(
             }
             *visivel = if maos.segura.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         }
+    }
+
+    // As peças na boca dos bolsos, só com o casaco aberto.
+    let mut usados = 0;
+    if aberto > 0.02 {
+        let de_frente = Quat::from_rotation_y(PI) * Quat::from_mat3(&Mat3::from_cols(-direto.direita, direto.cima, direto.frente));
+        let mut por_lugar = [0usize; Lugar::TODOS.len()];
+        for (onde, peca) in vida.casaco.todas().filter(|(l, _)| vida.casaco.em_casa || *l != Lugar::Buraco) {
+            let Some(&entidade) = corpo.bolsos.get(usados) else { break };
+            let k = por_lugar[onde as usize];
+            por_lugar[onde as usize] += 1;
+            if let Ok((mut malha, mut local, mut visivel)) = pecas.get_mut(entidade) {
+                let (quer, p) = (itens.malha(peca.item), na_vista(onde, k));
+                if malha.0 != quer {
+                    malha.0 = quer;
+                }
+                // O que é comprido fica de pé na boca do bolso; o resto, deitado como caiu.
+                let giro = if matches!(peca.item, Item::Machado | Item::Lebre) { Quat::IDENTITY } else { Quat::from_rotation_x(-0.9) };
+                *local = Transform { translation: Vec3::new(-p.x, p.y, -p.z), rotation: de_frente * giro, scale: Vec3::splat(aberto) };
+                visivel.set_if_neq(Visibility::Inherited);
+            }
+            usados += 1;
+        }
+    }
+    for &entidade in corpo.bolsos.iter().skip(usados) {
+        if let Ok((_, _, mut visivel)) = pecas.get_mut(entidade) {
+            visivel.set_if_neq(Visibility::Hidden);
+        }
+    }
+    // As abas abrem para os lados, uma de cada vez de dentro para fora.
+    for (entidade, lado) in corpo.abas.into_iter().zip([-1.0, 1.0]) {
+        let Ok((_, mut local, mut visivel)) = pecas.get_mut(entidade) else { continue };
+        if aberto <= 0.02 {
+            visivel.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        let p = direto.ponto(lado * (0.04 + 0.145 * aberto), -0.07, 0.52);
+        // A costura da beirada fica para o meio; a aba direita é a esquerda espelhada.
+        let frente = Quat::from_mat3(&Mat3::from_cols(-direto.direita, direto.cima, direto.frente));
+        let giro = Quat::from_rotation_y(PI) * frente * Quat::from_rotation_y(lado * 0.22) * Quat::from_rotation_y(if lado > 0.0 { 0.0 } else { PI });
+        *local = Transform { translation: Vec3::new(-p.x, p.y, -p.z), rotation: giro, scale: Vec3::new(aberto.max(0.05), 1.0, 1.0) };
+        visivel.set_if_neq(Visibility::Inherited);
     }
 }
 

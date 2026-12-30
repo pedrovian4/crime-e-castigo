@@ -122,6 +122,10 @@ pub struct Jogador {
     pub perna: f32,
     /// Peso que a mão direita leva, em quilos: pende o ombro e a linha do horizonte.
     pub carga: f32,
+    /// De 0 a 1, o quanto o olhar desce para o casaco aberto.
+    pub baixa: f32,
+    /// O que atrapalha a corrida, de 0 a 1: o machado preso no laço, sob o braço.
+    pub estorvo: f32,
 }
 
 impl Jogador {
@@ -138,7 +142,12 @@ impl Jogador {
 
     pub fn pose(&self, p: Vec2, balanco: f32) -> Transform {
         Transform::from_xyz(p.x, ALTURA_OLHOS + balanco, p.y)
-            .with_rotation(Quat::from_euler(EulerRot::YXZ, self.guinada, self.arfagem, self.rolo))
+            .with_rotation(Quat::from_euler(EulerRot::YXZ, self.guinada, self.mira(), self.rolo))
+    }
+
+    /// A inclinação de fato do olhar: com o casaco aberto, ele desce para os bolsos.
+    pub fn mira(&self) -> f32 {
+        self.arfagem + (-0.92 - self.arfagem) * self.baixa
     }
 
     /// Os pés estão dando passos no lugar para o corpo alcançar o olhar.
@@ -154,7 +163,7 @@ impl Jogador {
 
     /// Onde ficam os olhos em relação aos pés, no chão: quem olha para baixo dobra o pescoço.
     pub fn avanco(&self) -> Vec2 {
-        self.frente() * AVANCO * (-self.arfagem / 1.2).clamp(0.0, 1.0)
+        self.frente() * AVANCO * (-self.mira() / 1.2).clamp(0.0, 1.0)
     }
 
     /// A câmera de quem está de pé em `em`, com o balanço do passo.
@@ -307,7 +316,7 @@ fn mover(
     let (sen, cos) = jogador.guinada.sin_cos();
     let frente = Vec2::new(-sen, -cos);
     let direita = Vec2::new(cos, -sen);
-    let maxima = if intencao.correr { CORRENDO } else if intencao.devagar { PASSEANDO } else { ANDANDO } * vida.folego();
+    let maxima = if intencao.correr { CORRENDO * (1.0 - jogador.estorvo) } else if intencao.devagar { PASSEANDO } else { ANDANDO } * vida.folego();
     let alvo = (frente * intencao.mover.y + direita * intencao.mover.x) * maxima;
     // Aceleração exponencial: mesma sensação em qualquer taxa de quadros.
     jogador.velocidade = alvo + (jogador.velocidade - alvo) * (-12.0 * dt).exp();

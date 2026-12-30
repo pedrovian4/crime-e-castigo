@@ -637,7 +637,9 @@ fn avancar(
         viagens.write(Viagem { para, olhar });
     }
     if std::mem::take(&mut historia.limpar) {
-        (maos.segura, maos.bolso) = (None, Vec::new());
+        maos.trocar(None);
+        // O que é da vida dele fica; o que apanhou pela rua, não.
+        vida.casaco.reter(|item| matches!(item, Item::Relogio | Item::Pao | Item::Peixe | Item::Lebre | Item::Laco));
     }
     // Com uma pergunta da história na tela, os botões são dela e de mais ninguém.
     if historia.escolhendo() {
@@ -669,14 +671,17 @@ fn avancar(
     for (peca, dar) in std::mem::take(&mut historia.maos) {
         let Some(item) = Item::de(&peca) else { continue };
         if dar {
-            // O que ele levava na mão desce para o bolso do casaco.
-            if let Some(antes) = maos.segura.replace(item) {
-                maos.bolso.push(antes);
+            // O que ele levava na mão desce para o casaco; se não couber, vai ao chão.
+            if let Some(antes) = maos.trocar(Some(item.into())) {
+                match vida.casaco.melhor_lugar(antes.item) {
+                    Some(lugar) => drop(vida.casaco.guardar(antes, lugar)),
+                    None => maos.cair.push(antes.item),
+                }
             }
         } else if maos.segura == Some(item) {
-            maos.segura = None;
-        } else if let Some(k) = maos.bolso.iter().position(|guardado| *guardado == item) {
-            maos.bolso.remove(k);
+            maos.trocar(None);
+        } else {
+            vida.casaco.tirar_um(item);
         }
     }
     if let Some(desfecho) = historia.liquidar(&mut vida, &mut relogio) {

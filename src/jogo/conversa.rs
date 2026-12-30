@@ -269,9 +269,9 @@ fn conduzir(
             let preco = MERCADORIAS[k].1;
             let texto = if vida.pagar(preco) {
                 match preco {
-                    2 => vida.paes += 1,
+                    2 => vida.casaco.dar(Item::Pao),
                     1 => vida.fome = (vida.fome - 12.0).max(0.0),
-                    _ => vida.lacos += 1,
+                    _ => vida.casaco.dar(Item::Laco),
                 }
                 sons.write(Som::aqui(if preco == 1 { "gole" } else { "moedas" }, 0.7));
                 maos.gesticular(Gesto::Oferecer, agora);

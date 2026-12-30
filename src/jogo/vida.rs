@@ -5,6 +5,8 @@ use bevy::{prelude::*, render::view::ColorGrading};
 
 use crate::{
     interface::entrada::Intencao,
+    jogo::casaco::{Casaco, Lugar},
+    jogo::eu::{Item, Maos},
     jogo::eventos::Historia,
     jogo::jogador::{Jogador, MoverJogador},
     atmosfera::luz::{Atmosfera, Relogio},
@@ -125,11 +127,8 @@ pub struct Vida {
     /// Atenção da polícia.
     pub calor: f32,
     pub copeques: i32,
-    pub relogio_do_pai: bool,
-    pub paes: u32,
-    pub lebres: u32,
-    pub peixes: u32,
-    pub lacos: u32,
+    /// O que ele leva no casaco: o relógio do pai, o pão, o laço, a caça.
+    pub casaco: Casaco,
     /// Laços armados: lugar e hora em que foram postos.
     pub armados: Vec<(String, f32)>,
     pub advertencias: u32,
@@ -157,11 +156,11 @@ impl Default for Vida {
             embriaguez: 0.0,
             calor: 0.0,
             copeques: 9,
-            relogio_do_pai: true,
-            paes: 0,
-            lebres: 0,
-            peixes: 0,
-            lacos: 0,
+            casaco: {
+                let mut casaco = Casaco::default();
+                let _ = casaco.guardar(Item::Relogio.into(), Lugar::Dentro);
+                casaco
+            },
             armados: Vec::new(),
             advertencias: 0,
             esmolas: 0,
@@ -226,13 +225,13 @@ impl Vida {
 
     pub fn bolsos(&self) -> String {
         let mut itens = vec![dinheiro(self.copeques)];
-        let conta = |n: u32, um: &str, muitos: &str| (n > 0).then(|| if n == 1 { um.to_string() } else { format!("{n} {muitos}") });
-        itens.extend(self.relogio_do_pai.then(|| "o relógio do pai".to_string()));
-        itens.extend(conta(self.paes, "um pão", "pães"));
-        itens.extend(conta(self.lacos, "um laço", "laços"));
-        itens.extend(conta(self.lebres, "uma lebre", "lebres"));
-        itens.extend(conta(self.peixes, "um peixe", "peixes"));
+        itens.extend(self.casaco.lista());
         itens.join(" · ")
+    }
+
+    /// Quanto a feira paga pela caça que ele leva.
+    pub fn caca(&self) -> i32 {
+        self.casaco.quantos(Item::Lebre) as i32 * 25 + self.casaco.quantos(Item::Peixe) as i32 * 6
     }
 
     /// O corpo cobra pelas horas que passam.
@@ -304,6 +303,8 @@ enum Acao {
     Armar,
     Conferir,
     Pao,
+    /// O laço do machado, por dentro do casaco: agulha, linha e uma tira de camisa velha.
+    Costurar,
 }
 
 /// Onde as ações acontecem: centro, raio, tipo e o id do lugar.
@@ -314,20 +315,20 @@ const PENHOR: i32 = 115;
 const RESGATE: i32 = 150;
 
 fn ofertas(local: Option<Sitio>, lugar: &str, vida: &Vida, penhor_aberto: bool, agora: f32) -> [Option<Acao>; 2] {
-    let pao = (vida.paes > 0 && vida.fome > 25.0).then_some(Acao::Pao);
+    let pao = (vida.casaco.tem(Item::Pao) && vida.fome > 25.0).then_some(Acao::Pao);
     let Some(local) = local else { return [None, pao] };
     match local {
-        Sitio::Casa => [Some(Acao::Dormir), pao],
+        Sitio::Casa => [Some(Acao::Dormir), if vida.casaco.laco_costurado { pao } else { Some(Acao::Costurar) }],
         Sitio::Igreja => [Some(Acao::Rezar), Some(Acao::Vela)],
         Sitio::Taberna => [Some(Acao::Vodca), Some(Acao::Sopa)],
         Sitio::Penhor if !penhor_aberto => [None, pao],
-        Sitio::Penhor if vida.relogio_do_pai => [Some(Acao::Penhorar), pao],
+        Sitio::Penhor if vida.casaco.tem(Item::Relogio) => [Some(Acao::Penhorar), pao],
         Sitio::Penhor => [Some(Acao::Resgatar), pao],
-        Sitio::Feira => [None, if vida.lebres + vida.peixes > 0 { Some(Acao::Vender) } else { pao }],
+        Sitio::Feira => [None, if vida.caca() > 0 { Some(Acao::Vender) } else { pao }],
         Sitio::Agua => [Some(Acao::Pescar), pao],
         Sitio::Mato => {
             let armado = vida.armados.iter().any(|(onde, quando)| onde == lugar && agora - quando >= 0.0);
-            [if armado { Some(Acao::Conferir) } else if vida.lacos > 0 { Some(Acao::Armar) } else { None }, pao]
+            [if armado { Some(Acao::Conferir) } else if vida.casaco.tem(Item::Laco) { Some(Acao::Armar) } else { None }, pao]
         }
     }
 }
@@ -342,11 +343,12 @@ impl Acao {
             Self::Sopa => "Comer sopa de repolho com pão (8 copeques)".into(),
             Self::Penhorar => "Penhorar o relógio do pai".into(),
             Self::Resgatar => format!("Resgatar o relógio ({})", dinheiro(RESGATE)),
-            Self::Vender => format!("Vender a caça ({})", dinheiro(vida.lebres as i32 * 25 + vida.peixes as i32 * 6)),
+            Self::Vender => format!("Vender a caça ({})", dinheiro(vida.caca())),
             Self::Pescar => "Pescar com linha de mão (1 hora)".into(),
             Self::Armar => "Armar um laço para lebre".into(),
             Self::Conferir => "Conferir o laço".into(),
             Self::Pao => "Comer um pão".into(),
+            Self::Costurar => "Costurar um laço por dentro do casaco".into(),
         }
     }
 }
@@ -396,19 +398,20 @@ fn executar(acao: Acao, lugar: &str, vida: &mut Vida, relogio: &mut Relogio, sor
             ("Sopa rala, pão preto. Há dias não comia nada quente.", "gole", Some("comeu"))
         }
         Acao::Penhorar => {
-            vida.relogio_do_pai = false;
+            vida.casaco.tirar_um(Item::Relogio);
             vida.copeques += PENHOR;
             ("Um rublo e quinze, com o juro do mês já descontado. A velha conta as moedas duas vezes.", "moedas", Some("penhorou"))
         }
         Acao::Resgatar if liso(vida, RESGATE) => ("Ela não abre a corrente sem ver o dinheiro inteiro.", "", None),
         Acao::Resgatar => {
-            vida.relogio_do_pai = true;
+            vida.casaco.dar(Item::Relogio);
             vida.pesar(4.0);
             ("O relógio do pai de volta no bolso. Pesa menos do que eu lembrava.", "relogio", Some("resgatou"))
         }
         Acao::Vender => {
-            vida.copeques += vida.lebres as i32 * 25 + vida.peixes as i32 * 6;
-            (vida.lebres, vida.peixes) = (0, 0);
+            vida.copeques += vida.caca();
+            vida.casaco.esvaziar(Item::Lebre);
+            vida.casaco.esvaziar(Item::Peixe);
             ("O feirante pesou tudo na mão e pagou sem olhar para mim.", "moedas", Some("vendeu"))
         }
         Acao::Pescar => {
@@ -416,14 +419,14 @@ fn executar(acao: Acao, lugar: &str, vida: &mut Vida, relogio: &mut Relogio, sor
             // No lusco-fusco o peixe sobe.
             let chance = if relogio.sol().y < 0.2 { 75 } else { 50 };
             if sorte.ate(100) < chance {
-                vida.peixes += 1;
+                vida.casaco.dar(Item::Peixe);
                 ("Uma perca pequena. Na feira dão alguns copeques por ela.", "agua", Some("pescou"))
             } else {
                 ("Uma hora olhando a água suja. Nada. Só a água me olhando de volta.", "agua", None)
             }
         }
         Acao::Armar => {
-            vida.lacos -= 1;
+            vida.casaco.tirar_um(Item::Laco);
             vida.armados.push((lugar.to_string(), agora));
             ("Laço de crina na trilha, entre duas moitas. Agora é esperar umas horas.", "laco", Some("armou"))
         }
@@ -433,18 +436,23 @@ fn executar(acao: Acao, lugar: &str, vida: &mut Vida, relogio: &mut Relogio, sor
                 return ("Cedo demais. A lebre não vem com gente por perto.", "", None);
             }
             vida.armados.remove(i);
-            vida.lacos += 1;
+            vida.casaco.dar(Item::Laco);
             if sorte.ate(100) < 60 {
-                vida.lebres += 1;
+                vida.casaco.dar(Item::Lebre);
                 ("Uma lebre no laço. Ainda quente. Vinte e cinco copeques na Siénnaia.", "laco", Some("cacou"))
             } else {
                 ("O laço está como deixei. Recolho e tento em outro ponto.", "laco", None)
             }
         }
         Acao::Pao => {
-            vida.paes -= 1;
-            vida.fome = (vida.fome - 30.0).max(0.0);
+            vida.casaco.tirar_um(Item::Pao);
+            vida.fome = (vida.fome - Item::Pao.sustento().unwrap_or(0.0)).max(0.0);
             ("Pão preto, meio azedo. Desce.", "", Some("comeu"))
+        }
+        Acao::Costurar => {
+            relogio.avancar(0.5);
+            vida.casaco.laco_costurado = true;
+            ("Agulha, linha, uma tira da camisa velha. Dois dedos de largura, por dentro, debaixo do braço esquerdo. O machado cabe, e de fora não se vê nada.", "", Some("costurou"))
         }
     }
 }
@@ -507,6 +515,7 @@ fn agir(
     mut vida: ResMut<Vida>,
     mut relogio: ResMut<Relogio>,
     mut historia: ResMut<Historia>,
+    mut maos: ResMut<Maos>,
     jogador: Single<&Transform, With<Jogador>>,
     mut sons: MessageWriter<Som>,
     mut sorte: Local<Option<Sorte>>,
@@ -517,6 +526,20 @@ fn agir(
     let aqui = jogador.translation.xz();
     let perto = pontos.0.iter().find(|(p, raio, ..)| p.distance_squared(aqui) < raio * raio);
     let lugar = perto.map_or("", |p| p.3.as_str());
+    let em_casa = perto.is_some_and(|p| p.2 == Sitio::Casa);
+    if vida.casaco.em_casa != em_casa {
+        vida.casaco.em_casa = em_casa;
+    }
+    // Na feira, a caça que vem na mão direita também está à venda.
+    let na_mao = maos.peca().filter(|p| perto.is_some_and(|l| l.2 == Sitio::Feira) && matches!(p.item, Item::Lebre | Item::Peixe));
+    if let Some(peca) = na_mao {
+        vida.bypass_change_detection().casaco.sobra.push(peca);
+    }
+    let vendida = |vida: &mut Vida, maos: &mut Maos| {
+        if na_mao.is_some() && vida.casaco.sobra.pop().is_none() {
+            maos.trocar(None);
+        }
+    };
     let agora = relogio.dia as f32 * 24.0 + relogio.hora;
     // A velha atende do ensaio até a noite do crime; depois, a porta é da polícia.
     let penhor_aberto = historia.ocorreu("fresta") && !historia.ocorreu("crime");
@@ -531,10 +554,14 @@ fn agir(
     if let (Some(acao), true) = (q, dicas.q.is_none()) {
         dicas.q = Some(acao.rotulo(&vida));
     }
-    let Some(acao) = escolhida else { return };
+    let Some(acao) = escolhida else {
+        vendida(vida.bypass_change_detection(), maos.bypass_change_detection());
+        return;
+    };
     (intencao.interagir, intencao.alternativa) = (false, false);
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(vida.vida_numero as u64 * 7919 + 13));
     let (pensamento, som, fato) = executar(acao, lugar, &mut vida, &mut relogio, sorte);
+    vendida(&mut vida, &mut maos);
     if !pensamento.is_empty() {
         historia.pensamentos.push_back(pensamento.into());
     }
@@ -665,10 +692,10 @@ mod testes {
         assert_eq!(ofertas(Some(Sitio::Penhor), "velha", &vida, false, 0.0)[0], None, "a velha só atende depois da campainha");
         assert_eq!(ofertas(Some(Sitio::Penhor), "velha", &vida, true, 0.0)[0], Some(Acao::Penhorar));
         executar(Acao::Penhorar, "velha", &mut vida, &mut r, &mut sorte);
-        assert_eq!((vida.copeques, vida.relogio_do_pai), (9 + PENHOR, false));
+        assert_eq!((vida.copeques, vida.casaco.tem(Item::Relogio)), (9 + PENHOR, false));
         assert_eq!(ofertas(Some(Sitio::Penhor), "velha", &vida, true, 0.0)[0], Some(Acao::Resgatar));
         let (_, _, fato) = executar(Acao::Resgatar, "velha", &mut vida, &mut r, &mut sorte);
-        assert_eq!((fato, vida.relogio_do_pai), (None, false), "sem o dinheiro inteiro não há resgate");
+        assert_eq!((fato, vida.casaco.tem(Item::Relogio)), (None, false), "sem o dinheiro inteiro não há resgate");
     }
 
     #[test]
@@ -687,14 +714,32 @@ mod testes {
 
     #[test]
     fn laco_precisa_de_tempo_e_volta_para_o_bolso() {
-        let (mut vida, mut r, mut sorte) = (Vida { lacos: 1, ..default() }, relogio(5.0), Sorte::nova(4));
+        let (mut vida, mut r, mut sorte) = (Vida::default(), relogio(5.0), Sorte::nova(4));
+        vida.casaco.dar(Item::Laco);
         assert_eq!(ofertas(Some(Sitio::Mato), "udielnaia", &vida, false, 29.0)[0], Some(Acao::Armar));
         executar(Acao::Armar, "udielnaia", &mut vida, &mut r, &mut sorte);
         assert_eq!(ofertas(Some(Sitio::Mato), "udielnaia", &vida, false, 29.5)[0], Some(Acao::Conferir));
         executar(Acao::Conferir, "udielnaia", &mut vida, &mut r, &mut sorte);
-        assert_eq!((vida.lacos, vida.armados.len()), (0, 1), "antes de três horas o laço fica");
+        assert_eq!((vida.casaco.quantos(Item::Laco), vida.armados.len()), (0, 1), "antes de três horas o laço fica");
         r.avancar(4.0);
         executar(Acao::Conferir, "udielnaia", &mut vida, &mut r, &mut sorte);
-        assert_eq!((vida.lacos, vida.armados.len()), (1, 0));
+        assert_eq!((vida.casaco.quantos(Item::Laco), vida.armados.len()), (1, 0));
+    }
+
+    #[test]
+    fn o_laco_do_machado_se_costura_em_casa_uma_vez() {
+        let (mut vida, mut r, mut sorte) = (Vida::default(), relogio(10.0), Sorte::nova(2));
+        assert_eq!(ofertas(Some(Sitio::Casa), "stoliarny", &vida, false, 0.0)[1], Some(Acao::Costurar));
+        assert!(!vida.casaco.cabe(Item::Machado, Lugar::Laco));
+        let (_, _, fato) = executar(Acao::Costurar, "stoliarny", &mut vida, &mut r, &mut sorte);
+        assert_eq!(fato, Some("costurou"));
+        assert!(vida.casaco.cabe(Item::Machado, Lugar::Laco));
+        assert_ne!(ofertas(Some(Sitio::Casa), "stoliarny", &vida, false, 0.0)[1], Some(Acao::Costurar));
+        // A caça se vende inteira, e o pão mata a mesma fome no bolso ou na mão.
+        vida.casaco.dar(Item::Lebre);
+        vida.casaco.dar(Item::Peixe);
+        assert_eq!(vida.caca(), 31);
+        executar(Acao::Vender, "siennaia", &mut vida, &mut r, &mut sorte);
+        assert_eq!((vida.caca(), vida.copeques), (0, 9 + 31));
     }
 }

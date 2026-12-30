@@ -21,6 +21,7 @@ Uso: crime-e-castigo [opções]
   --retratos S,S  joga normalmente, fotografa nesses instantes (em segundos) e sai
   --passeio       o jogador anda sozinho para a frente (para conferir o passo)
   --aqui X,Z,G    começa nesse ponto do mapa, virado G graus (0 olha para -Z, 90 para -X)
+  --bolsos        deixa escrito no canto o que vai nos bolsos (sem isso, só com o casaco aberto)
   --toques LISTA  aperta botões sozinho: instante:botão separados por vírgula, com os botões
                   e, q, f, usar, atirar, guardar, tab, cima, baixo, mapa, hora, proximo,
                   anterior e 1 a 7 (ex.: 4:e,6.5:2). Com *segundos o botão fica apertado
@@ -67,6 +68,8 @@ pub struct Config {
     pub aqui: Option<(Vec2, f32)>,
     /// Botões apertados sozinhos: instante em segundos e nome do botão.
     pub toques: Vec<(f32, String)>,
+    /// A lista do que vai nos bolsos fica sempre escrita no canto.
+    pub bolsos: bool,
     /// Evento em que a história começa; os anteriores contam como acontecidos.
     pub capitulo: Option<String>,
 }
@@ -96,6 +99,7 @@ impl Default for Config {
             passeio: false,
             aqui: None,
             toques: Vec::new(),
+            bolsos: false,
             capitulo: None,
         }
     }
@@ -160,6 +164,7 @@ impl Config {
                 }
                 "--em" => c.em = Some(args.next().ok_or("--em precisa do nome de um lugar")?),
                 "--passeio" => c.passeio = true,
+                "--bolsos" => c.bolsos = true,
                 "--aqui" => {
                     let numeros: Vec<f32> = args.next().unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
                     let [x, z, graus] = numeros[..] else { return Err("--aqui precisa de X,Z,GRAUS".into()) };

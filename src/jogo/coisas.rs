@@ -12,10 +12,12 @@ use bevy::{camera::visibility::VisibilityRange, ecs::system::SystemParam, light:
 use crate::{
     mundo::cidade::Materiais,
     interface::entrada::{Acao, Intencao},
-    jogo::eu::{Gesto, Item, Itens, Maos},
+    jogo::casaco::{Lugar, Marcas, Peca},
+    jogo::conversa::Conversa,
+    jogo::eu::{Gesto, Item, Itens, Maos, Pedido},
     jogo::eventos::Historia,
     povo::falas::Falas,
-    jogo::jogador::Jogador,
+    jogo::jogador::{Jogador, MoverJogador},
     mundo::mapa::{Colisao, Mapa, Sorte},
     mundo::marcos::Postos,
     povo::multidao::{Estado, Pessoa},
@@ -27,8 +29,8 @@ const ALCANCE: f32 = 2.3;
 const GRAVIDADE: f32 = 9.8;
 /// Lado do quadrado em que se semeia o que há pela sarjeta.
 const QUADRA: f32 = 48.0;
-/// O que cabe nos bolsos do casaco.
-pub const BOLSOS: usize = 4;
+/// Até quanto tempo de botão apertado ainda é um toque; além disso, o casaco abre.
+const TOQUE: f32 = 0.28;
 /// Fundo do canal, onde some o que cai na água.
 const FUNDO: f32 = -1.6;
 
@@ -67,6 +69,8 @@ struct Soltas {
     comendo: Option<f32>,
     /// Instante em que o golpe chega.
     golpe: Option<f32>,
+    /// A mão a caminho de um lugar do casaco: quando chega, o que vai fazer e onde.
+    bolso: Option<(f32, Pedido, Lugar)>,
 }
 
 /// Os recados que uma coisa manda ao resto do jogo: som, fala, susto, flagrante e isca.
@@ -82,6 +86,7 @@ struct Recados<'w> {
 pub fn plugin(app: &mut App) {
     app.init_resource::<Soltas>()
         .add_systems(PostStartup, abastecer)
+        .add_systems(Update, abrir.after(crate::interface::entrada::LerEntrada).before(MoverJogador))
         .add_systems(Update, (semear, repor, mirar, colher, manejar, voar).chain().in_set(Fase::Coisas))
         .add_systems(Update, sumir.after(Fase::Bichos));
 }
@@ -290,16 +295,52 @@ fn mirar(
     soltas.pegando = Some((entidade, agora + 0.26, furto));
 }
 
-/// Põe no bolso; devolve `false` quando não cabe.
-fn embolsar(maos: &mut Maos, vida: &mut Vida, item: Item) -> bool {
-    match item {
-        Item::Pao => vida.paes += 1,
-        Item::Peixe => vida.peixes += 1,
-        Item::Moeda => vida.copeques += 1,
-        _ if maos.bolso.len() < BOLSOS => maos.bolso.push(item),
-        _ => return false,
+/// Põe no casaco, onde couber melhor; devolve o lugar, ou nada quando não cabe.
+fn embolsar(vida: &mut Vida, peca: Peca) -> Option<Lugar> {
+    if peca.item == Item::Moeda {
+        vida.copeques += 1;
+        return Some(Lugar::Dentro);
     }
-    true
+    let lugar = vida.casaco.melhor_lugar(peca.item)?;
+    vida.casaco.guardar(peca, lugar).ok().map(|()| lugar)
+}
+
+/// Segurar o botão de guardar abre o casaco: ele olha para baixo, anda devagar, e o mouse
+/// passa a apontar os bolsos em vez de virar a cabeça. Os botões da mão viram pedidos.
+fn abrir(
+    tempo: Res<Time>,
+    (fim, conversa, historia, vida): (Res<Fim>, Res<Conversa>, Res<Historia>, Res<Vida>),
+    mut intencao: ResMut<Intencao>,
+    mut maos: ResMut<Maos>,
+    mut jogador: Single<&mut Jogador>,
+) {
+    let dt = tempo.delta_secs();
+    let livre = fim.0.is_none() && !conversa.aberta() && !historia.escolhendo();
+    let quer = livre && intencao.segura_ha(Acao::Guardar) >= TOQUE && !intencao.correr;
+    let aberto = (maos.aberto + if quer { dt } else { -dt } / 0.35).clamp(0.0, 1.0);
+    // Com o machado no laço, o braço esquerdo vai preso ao corpo, segurando o cabo por dentro.
+    let estorvo = if vida.casaco.em(Lugar::Laco).next().is_some() { 0.18 } else { 0.0 };
+    if jogador.estorvo != estorvo || jogador.baixa != aberto {
+        (jogador.estorvo, jogador.baixa) = (estorvo, crate::mundo::malha::amaciar(aberto));
+    }
+    if aberto == 0.0 {
+        if maos.aberto != 0.0 || maos.examina.is_some() {
+            (maos.aberto, maos.cursor, maos.examina, maos.pedido) = (0.0, Vec2::ZERO, None, None);
+        }
+        return;
+    }
+    maos.aberto = aberto;
+    maos.cursor = (maos.cursor + Vec2::new(-intencao.olhar.x, intencao.olhar.y) * 3.2).clamp(Vec2::splat(-1.1), Vec2::splat(1.1));
+    maos.lugar = Lugar::apontado(maos.cursor, vida.casaco.em_casa);
+    intencao.olhar = Vec2::ZERO;
+    intencao.devagar = true;
+    if aberto > 0.6 {
+        let pedido = [(intencao.usar, Pedido::Pegar), (intencao.atirar, Pedido::Guardar), (intencao.interagir, Pedido::Examinar)].into_iter().find(|p| p.0).map(|p| p.1);
+        if pedido.is_some() {
+            maos.pedido = pedido;
+        }
+        (intencao.usar, intencao.atirar, intencao.interagir) = (false, false, false);
+    }
 }
 
 /// A mão chegou: a coisa sai do mundo e passa a ser do jogador.
@@ -356,10 +397,13 @@ fn colher(
         sons.write(Som::aqui("moedas", 0.5));
         return;
     }
-    if let Some(antes) = maos.segura.replace(coisa.item) {
-        if !embolsar(&mut maos, &mut vida, antes) {
+    let nova = Peca { item: coisa.item, marcas: Marcas { furtada: furto, ..default() } };
+    if let Some(antes) = maos.trocar(Some(nova)) {
+        if embolsar(&mut vida, antes).is_none() {
             // Bolsos cheios: o que estava na mão fica no lugar do que se pegou.
+            let antes = antes.item;
             por(&mut commands, &itens, &materiais, Coisa::parada(antes), onde.translation.with_y(antes.assento().max(onde.translation.y - coisa.item.assento() + antes.assento())), agora);
+            historia.pensamentos.push_back(format!("Não cabe mais nada. Larguei {}.", antes.nome()));
         }
     }
 }
@@ -368,7 +412,7 @@ fn colher(
 fn manejar(
     mut commands: Commands,
     tempo: Res<Time>,
-    fim: Res<Fim>,
+    (fim, conversa): (Res<Fim>, Res<Conversa>),
     itens: Res<Itens>,
     materiais: Res<Materiais>,
     falas: Res<Falas>,
@@ -397,9 +441,9 @@ fn manejar(
         soltas.lance = None;
         if let Some(item) = maos.segura.take() {
             let forca = match item {
-                Item::Maca | Item::Pedra | Item::Moeda => 13.0,
-                Item::Garrafa | Item::Pao | Item::Peixe => 10.0,
-                Item::Repolho | Item::Machado => 7.5,
+                Item::Maca | Item::Pedra | Item::Moeda | Item::Relogio => 13.0,
+                Item::Garrafa | Item::Pao | Item::Peixe | Item::Laco => 10.0,
+                Item::Repolho | Item::Machado | Item::Lebre => 7.5,
             };
             let de = olho + rumo * 0.45 + *olhos.right() * 0.18 - Vec3::Y * 0.06;
             let vel = (rumo + Vec3::Y * 0.16).normalize() * forca + Vec3::new(jogador.velocidade.x, 0.0, jogador.velocidade.y);
@@ -410,9 +454,38 @@ fn manejar(
     if soltas.comendo.is_some_and(|quando| agora >= quando) {
         soltas.comendo = None;
         if let Some(sustento) = maos.segura.and_then(Item::sustento) {
-            maos.segura = None;
+            maos.trocar(None);
             vida.fome = (vida.fome - sustento).max(0.0);
         }
+    }
+    // A mão chegou ao bolso: a peça muda de lugar.
+    if let Some((_, pedido, lugar)) = soltas.bolso.filter(|b| agora >= b.0) {
+        soltas.bolso = None;
+        match (pedido, maos.peca()) {
+            (Pedido::Guardar, Some(peca)) => match vida.casaco.guardar(peca, lugar) {
+                Ok(()) => drop(maos.trocar(None)),
+                Err(_) => historia.pensamentos.push_back(format!("Não cabe no {}.", lugar.nome())),
+            },
+            (Pedido::Pegar, None) => {
+                let tirada = vida.casaco.tirar(lugar);
+                maos.trocar(tirada);
+            }
+            _ => {}
+        }
+    }
+    // O que a história deu e não coube vai para a mão direita; o que estava nela procura
+    // lugar, e se não acha, cai.
+    if let Some(peca) = vida.casaco.sobra.pop() {
+        if let Some(antes) = maos.trocar(Some(peca)) {
+            if embolsar(&mut vida, antes).is_none() {
+                maos.cair.push(antes.item);
+            }
+        }
+    }
+    for item in std::mem::take(&mut maos.cair) {
+        let pe = olho.xz() + rumo.xz().normalize_or(Vec2::NEG_Y) * 0.5;
+        por(&mut commands, &itens, &materiais, Coisa::parada(item), Vec3::new(pe.x, item.assento(), pe.y), agora);
+        historia.pensamentos.push_back(format!("Não cabe mais nada. Larguei {}.", item.nome()));
     }
     if soltas.golpe.is_some_and(|quando| agora >= quando) {
         soltas.golpe = None;
@@ -428,6 +501,7 @@ fn manejar(
         if let Some((_, mut p, t)) = atingido {
             p.derrubar(frente * 4.2, agora, 1.6, aqui);
             p.depois = Estado::Fugindo;
+            maos.marcas.sangue = true;
             sons.write(Som::em(p.tipo.grito(), t.translation + Vec3::Y * 1.5, 1.4));
             falar.write(p.diz(t.translation, Falas::uma(&falas.socorro, sorte)));
             flagrantes.write(Flagrante { em: aqui, gravidade: 45.0 });
@@ -435,25 +509,65 @@ fn manejar(
         }
     }
 
-    if maos.ocupadas(agora) || soltas.pegando.is_some() {
+    let pedido = maos.pedido.take();
+    if maos.ocupadas(agora) || soltas.pegando.is_some() || soltas.bolso.is_some() {
+        return;
+    }
+    // A mão vai ao lugar e, quando chega, a peça troca de dono.
+    fn ir(maos: &mut Maos, soltas: &mut Soltas, agora: f32, pedido: Pedido, lugar: Lugar) {
+        maos.gesticular(Gesto::Bolso(lugar), agora);
+        soltas.bolso = Some((agora + 0.5 * lugar.demora(), pedido, lugar));
+    }
+    // Com o casaco aberto, os botões são dele.
+    if maos.aberto > 0.6 {
+        let lugar = maos.lugar;
+        let dentro: Vec<&str> = vida.casaco.em(lugar).map(|p| p.item.nome()).collect();
+        let conteudo = match (lugar, dentro.is_empty()) {
+            (Lugar::Dentro, true) => dinheiro(vida.copeques),
+            (Lugar::Dentro, false) => format!("{}, {}", dentro.join(", "), dinheiro(vida.copeques)),
+            (Lugar::Laco, true) if !vida.casaco.laco_costurado => "ainda não costurei".into(),
+            (_, true) => "vazio".into(),
+            (_, false) => dentro.join(", "),
+        };
+        let (pegar, guardar, ver) = (intencao.rotulo(Acao::Usar), intencao.rotulo(Acao::Atirar), intencao.rotulo(Acao::Interagir));
+        let nome = lugar.nome();
+        dicas.mao = Some(match maos.segura {
+            Some(item) => format!("{}{}: {conteudo}  ·  [{guardar}] guardar {} aqui  ·  [{ver}] examinar", nome[..1].to_uppercase(), &nome[1..], item.nome()),
+            None => format!("{}{}: {conteudo}  ·  [{pegar}] pegar", nome[..1].to_uppercase(), &nome[1..]),
+        });
+        match (pedido, maos.peca()) {
+            (Some(Pedido::Pegar), None) if !dentro.is_empty() => ir(&mut maos, &mut soltas, agora, Pedido::Pegar, lugar),
+            (Some(Pedido::Guardar), Some(peca)) if vida.casaco.cabe(peca.item, lugar) => ir(&mut maos, &mut soltas, agora, Pedido::Guardar, lugar),
+            (Some(Pedido::Guardar), Some(_)) => historia.pensamentos.push_back(format!("Não cabe no {nome}.")),
+            (Some(Pedido::Examinar), Some(peca)) => {
+                maos.examina = Some(agora);
+                historia.pensamentos.push_back(peca.item.exame(peca.marcas));
+            }
+            _ => {}
+        }
+        if soltas.bolso.is_some_and(|b| b.2 == Lugar::Forro) {
+            historia.pensamentos.push_back("Descosturo o forro com a unha, ponto por ponto.".into());
+        }
+        return;
+    }
+    // Fechado, o toque guarda no melhor lugar e as teclas 1 a 4 vão direto a um deles.
+    let toque = intencao.soltou(Acao::Guardar).is_some_and(|durou| durou < TOQUE);
+    let direto = intencao.escolha.filter(|_| !conversa.aberta() && !historia.escolhendo()).and_then(|k| Lugar::TECLAS.get(k).copied());
+    if let Some(lugar) = direto {
+        match maos.peca() {
+            Some(peca) if vida.casaco.cabe(peca.item, lugar) => ir(&mut maos, &mut soltas, agora, Pedido::Guardar, lugar),
+            Some(_) => historia.pensamentos.push_back(format!("Não cabe no {}.", lugar.nome())),
+            None if vida.casaco.em(lugar).next().is_some() => ir(&mut maos, &mut soltas, agora, Pedido::Pegar, lugar),
+            None => {}
+        }
         return;
     }
     let Some(item) = maos.segura else {
-        if intencao.guardar {
-            // Tira do bolso a próxima coisa.
-            let tirado = maos.bolso.pop().or_else(|| {
-                if vida.paes > 0 {
-                    vida.paes -= 1;
-                    Some(Item::Pao)
-                } else if vida.peixes > 0 {
-                    vida.peixes -= 1;
-                    Some(Item::Peixe)
-                } else {
-                    None
-                }
-            });
-            match tirado {
-                Some(item) => maos.segura = Some(item),
+        if toque {
+            // Tira a próxima coisa, de onde estiver mais à mão.
+            let de = [Lugar::Esquerda, Lugar::Direito, Lugar::Esquerdo, Lugar::Dentro, Lugar::Laco].into_iter().find(|&l| vida.casaco.em(l).next().is_some());
+            match de {
+                Some(lugar) => ir(&mut maos, &mut soltas, agora, Pedido::Pegar, lugar),
                 None => historia.pensamentos.push_back("Bolsos vazios. Como sempre.".into()),
             }
         }
@@ -472,12 +586,15 @@ fn manejar(
         format!("Na mão: {}  ·  [{}] {uso}  ·  [{}] atirar  ·  [{}] guardar", item.nome(), botoes.0, botoes.1, botoes.2)
     });
 
-    if intencao.guardar {
-        if embolsar(&mut maos, &mut vida, item) {
-            maos.segura = None;
+    if toque {
+        if item == Item::Moeda {
+            vida.copeques += 1;
+            maos.trocar(None);
+        } else if let Some(lugar) = vida.casaco.melhor_lugar(item) {
+            ir(&mut maos, &mut soltas, agora, Pedido::Guardar, lugar);
         } else {
             // Não cabe: larga aos pés.
-            maos.segura = None;
+            maos.trocar(None);
             let pe = olho.xz() + rumo.xz().normalize_or(Vec2::NEG_Y) * 0.5;
             por(&mut commands, &itens, &materiais, Coisa::parada(item), Vec3::new(pe.x, item.assento(), pe.y), agora);
         }
@@ -641,14 +758,14 @@ mod testes {
 
     #[test]
     fn os_bolsos_tem_fundo() {
-        let (mut maos, mut vida) = (Maos::default(), Vida::default());
-        for _ in 0..BOLSOS {
-            assert!(embolsar(&mut maos, &mut vida, Item::Pedra));
-        }
-        assert!(!embolsar(&mut maos, &mut vida, Item::Garrafa), "a quinta coisa não cabe");
-        // Pão, peixe e moeda têm lugar próprio.
-        assert!(embolsar(&mut maos, &mut vida, Item::Pao) && embolsar(&mut maos, &mut vida, Item::Moeda));
-        assert_eq!((vida.paes, vida.copeques), (1, Vida::default().copeques + 1));
+        let mut vida = Vida::default();
+        // Uma pedra em cada bolso de fora, a terceira na mão esquerda, e acabou.
+        let lugares: Vec<_> = (0..4).map(|_| embolsar(&mut vida, Item::Pedra.into())).collect();
+        assert_eq!(lugares, [Some(Lugar::Direito), Some(Lugar::Esquerdo), Some(Lugar::Esquerda), None]);
+        assert_eq!(embolsar(&mut vida, Item::Pao.into()), None, "o pão já não entra");
+        // A maçã ainda cabe ao lado da pedra, e a moeda vai para o dinheiro.
+        assert!(embolsar(&mut vida, Item::Maca.into()).is_some() && embolsar(&mut vida, Item::Moeda.into()).is_some());
+        assert_eq!((vida.casaco.quantos(Item::Pedra), vida.copeques), (3, Vida::default().copeques + 1));
     }
 
     #[test]

@@ -204,7 +204,7 @@ fn atualizar(
     passo: Res<Passo>,
     relogio: Res<Relogio>,
     vida: Res<Vida>,
-    (dicas, conversa, fim): (Res<Dicas>, Res<Conversa>, Res<Fim>),
+    (dicas, conversa, fim, config, maos): (Res<Dicas>, Res<Conversa>, Res<Fim>, Res<Config>, Res<crate::jogo::eu::Maos>),
     jogador: Single<(&Jogador, &Transform)>,
     mut historia: ResMut<Historia>,
     mut falas: MessageReader<Fala>,
@@ -276,8 +276,9 @@ fn atualizar(
             Painel::Dica if historia.escolhendo() => format!("{escolher} decidir"),
             Painel::Dica if conversa.aberta() => format!("{escolher} dizer   [{voltar}] deixar para lá"),
             Painel::Dica => {
+                // Com o casaco aberto os botões são dele: as ofertas do lugar saem da tela.
                 let linhas = [(agir, &dicas.e), (outra, &dicas.q)];
-                let botoes = linhas.iter().filter_map(|(botao, dica)| dica.as_ref().map(|d| format!("[{botao}]  {d}")));
+                let botoes = linhas.iter().filter(|_| maos.aberto < 0.5).filter_map(|(botao, dica)| dica.as_ref().map(|d| format!("[{botao}]  {d}")));
                 botoes.chain(dicas.mao.clone()).collect::<Vec<_>>().join("\n")
             }
             Painel::Fala => fala.as_ref().map(|(f, ..)| f.clone()).unwrap_or_default(),
@@ -286,7 +287,12 @@ fn atualizar(
             Painel::Pausa => String::new(),
             Painel::Estado => {
                 let estado = vida.estado();
-                if estado.is_empty() { vida.bolsos() } else { format!("{}\n{}", estado.join(", "), vida.bolsos()) }
+                // Os bolsos só se leem com o casaco aberto, ou com a lista fixa ligada nas opções.
+                match (estado.is_empty(), config.bolsos || maos.aberto > 0.5) {
+                    (true, true) => vida.bolsos(),
+                    (false, true) => format!("{}\n{}", estado.join(", "), vida.bolsos()),
+                    (_, false) => estado.join(", "),
+                }
             }
         };
         // Só escreve quando muda: alterar o texto refaz o layout da interface.
