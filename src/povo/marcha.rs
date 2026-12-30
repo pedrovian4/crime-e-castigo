@@ -35,6 +35,8 @@ pub struct Vizinho {
     pub vel: Vec2,
     pub raio: f32,
     pub vez: u8,
+    /// Quem anda junto não desvia um do outro (`lacos.rs`). Zero: anda só.
+    pub grupo: u32,
 }
 
 /// Onde está cada um, em casas de quatro metros. Refeita a cada quadro com a rua como estava;
@@ -142,7 +144,7 @@ pub fn desviar(eu: &Vizinho, quer: Vec2, grade: &GradeDeGente, memoria: i8) -> D
     grade.perto(eu.em, VISTA, |outro| {
         let dp = outro.em - eu.em;
         // Quem vem atrás que desvie.
-        if outro.chave == eu.chave || dp.dot(frente) < -0.2 {
+        if outro.chave == eu.chave || dp.dot(frente) < -0.2 || (eu.grupo != 0 && outro.grupo == eu.grupo) {
             return;
         }
         let dv = outro.vel - minha;
@@ -233,7 +235,7 @@ mod testes {
     }
 
     fn andante(chave: u32, em: Vec2, sentido: f32, rapidez: f32, vez: u8) -> Andante {
-        Andante { eu: Vizinho { chave, em, vel: Vec2::new(sentido * rapidez, 0.0), raio: RAIO, vez }, sentido, rapidez, memoria: (0, 0.0) }
+        Andante { eu: Vizinho { chave, em, vel: Vec2::new(sentido * rapidez, 0.0), raio: RAIO, vez, grupo: 0 }, sentido, rapidez, memoria: (0, 0.0) }
     }
 
     #[test]
@@ -252,7 +254,7 @@ mod testes {
     #[test]
     fn a_grade_acha_os_mesmos_que_a_busca_ingenua() {
         let mut sorte = Sorte::nova(11);
-        let todos: Vec<Vizinho> = (0..400).map(|k| Vizinho { chave: k, em: Vec2::new(sorte.entre(-40.0, 40.0), sorte.entre(-40.0, 40.0)), vel: Vec2::ZERO, raio: RAIO, vez: 1 }).collect();
+        let todos: Vec<Vizinho> = (0..400).map(|k| Vizinho { chave: k, em: Vec2::new(sorte.entre(-40.0, 40.0), sorte.entre(-40.0, 40.0)), vel: Vec2::ZERO, raio: RAIO, vez: 1, grupo: 0 }).collect();
         let mut grade = GradeDeGente::default();
         todos.iter().for_each(|&v| grade.por(v));
         for _ in 0..60 {

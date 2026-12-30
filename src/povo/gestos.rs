@@ -302,6 +302,11 @@ pub fn gesticular(e: &Esqueleto, pose: &mut Pose, gesto: &Gesto, t: f32) {
     }
 }
 
+/// O número de um gesto pelo nome, para quem o pede de fora (cumprimento, cena de rua).
+pub fn indice(nome: &str) -> Option<u8> {
+    GESTOS.iter().position(|g| g.nome == nome).map(|i| i as u8)
+}
+
 /// O que o corpo precisa saber para escolher um gesto.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Palco {

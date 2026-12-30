@@ -59,7 +59,7 @@ impl Feito {
         Feito::Matou, Feito::Sumiu,
     ];
 
-    /// O feito que `--boato` chama por este nome.
+    /// O feito que `--boato` e `cenas.ron` chamam por este nome.
     pub fn de_nome(nome: &str) -> Option<Feito> {
         Some(match nome {
             "empurrou" => Feito::Empurrou,
@@ -68,6 +68,8 @@ impl Feito {
             "esmola" => Feito::Esmola,
             "provocou" => Feito::Provocou,
             "ameacou" => Feito::Ameacou,
+            "ajudou" => Feito::Ajudou,
+            "comprou" => Feito::Comprou,
             _ => return None,
         })
     }

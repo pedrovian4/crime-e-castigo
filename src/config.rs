@@ -41,7 +41,9 @@ Uso: crime-e-castigo [opções]
   --truques LISTA põe em cena truques da paranoia, instante:nome separados por vírgula, com os
                   nomes olhar, costas, silencio, cochicho, passos e praca (ex.: 20:olhar,35:praca)
   --boato FEITO   quem está por perto viu o jogador fazer isto, para ensaiar a memória da rua:
-                  empurrou, furtou, bateu, esmola, provocou ou ameacou";
+                  empurrou, furtou, bateu, esmola, provocou ou ameacou
+  --cena ID       encena à força uma cena de assets/cenas.ron, de novo a cada poucos segundos
+                  (freguesia, troco, bebado_enxotado, menino_e_maca, tombo, circular)";
 
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct Config {
@@ -98,6 +100,8 @@ pub struct Config {
     pub truques: Vec<(f32, String)>,
     /// O que a gente em volta viu o jogador fazer, para ensaiar a memória da rua.
     pub boato: Option<String>,
+    /// Uma cena de rua (`assets/cenas.ron`) encenada à força, repetidas vezes.
+    pub cena: Option<String>,
 }
 
 impl Default for Config {
@@ -134,6 +138,7 @@ impl Default for Config {
             capitulo: None,
             consciencia: None,
             boato: None,
+            cena: None,
             truques: Vec::new(),
         }
     }
@@ -239,6 +244,7 @@ impl Config {
                     }
                 }
                 "--boato" => c.boato = Some(args.next().filter(|nome| crate::povo::memoria::Feito::de_nome(nome).is_some()).ok_or("--boato precisa de empurrou, furtou, bateu, esmola, provocou ou ameacou")?),
+                "--cena" => c.cena = Some(args.next().ok_or("--cena precisa do id de uma cena de assets/cenas.ron")?),
                 "--ajuda" | "--help" => return Err(AJUDA.into()),
                 outro => return Err(format!("opção desconhecida: {outro}\n\n{AJUDA}")),
             }

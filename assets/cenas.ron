@@ -1,0 +1,132 @@
+// Cenas de rua: pequenos acontecimentos com começo, meio e fim, sem o jogador.
+//
+// `papeis`: quem pode fazer cada papel. O primeiro é a âncora, e os outros têm de estar a até
+// `junto` metros dele. `posto: true` pede quem vende atrás de uma banca.
+// `atos`: o instante (segundos desde o começo), quem age e o que faz:
+//   Encara(papel)      para e se vira para o outro
+//   Diz([falas])       diz uma delas
+//   Gesto("nome")      um gesto de gestos.rs
+//   Empurra(papel)     o outro perde o pé
+//   VaiA(papel, m)     anda até ficar a tantos metros do outro (de frente para a banca, se é feirante);
+//                      os atos seguintes esperam que chegue
+//   Foge(papel)        corre para longe do outro
+//   Cai                perde o pé sozinho
+//   Embora             volta ao que fazia antes do fim da cena
+// `ajuda`: o que o jogador pode fazer junto de um dos papéis enquanto a cena dura.
+// `descanso`: segundos até a mesma cena poder se repetir. `corriqueira`: comércio de todo dia,
+// que não conta como acontecimento.
+(
+    cenas: [
+        (
+            id: "freguesia",
+            corriqueira: true,
+            descanso: 12.0,
+            junto: 17.0,
+            papeis: [(posto: true), (tipos: [Mulher, Senhora, Operario, Velho, Estudante])],
+            atos: [
+                (t: 0.0, quem: 1, faz: VaiA(0, 1.25)),
+                (t: 1.5, quem: 0, faz: Encara(1)),
+                (t: 1.7, quem: 1, faz: Gesto("aponta o chão")),
+                (t: 1.9, quem: 1, faz: Diz(["Quanto é o repolho?", "A como está o pão hoje?", "Isso aí é de hoje?", "Me veja meia libra disso."])),
+                (t: 4.5, quem: 0, faz: Gesto("abre as mãos")),
+                (t: 4.7, quem: 0, faz: Diz(["Dois copeques, e é dado.", "Três, e é o último.", "Fresquinho, chegou de madrugada. Dois copeques.", "Para freguês antigo, dois."])),
+                (t: 7.5, quem: 1, faz: Gesto("dá de ombros")),
+                (t: 7.7, quem: 1, faz: Diz(["Dois? Por um eu levo.", "Ontem era menos.", "Está caro. Mas vá lá.", "Na outra banca é a metade."])),
+                (t: 10.5, quem: 0, faz: Diz(["Leve por um e meio, vá.", "Então vá à outra banca.", "Leve, leve. Deus ajuda quem compra.", "Menos que isso eu pago para trabalhar."])),
+                (t: 13.0, quem: 1, faz: Gesto("mão no peito")),
+                (t: 14.5, quem: 1, faz: Embora),
+                (t: 15.0, quem: 0, faz: Embora),
+            ],
+        ),
+        (
+            id: "troco",
+            descanso: 600.0,
+            junto: 17.0,
+            curiosos: 3,
+            papeis: [(posto: true), (tipos: [Operario, Mulher, Velho, Senhora])],
+            atos: [
+                (t: 0.0, quem: 1, faz: VaiA(0, 1.2)),
+                (t: 1.5, quem: 0, faz: Encara(1)),
+                (t: 1.7, quem: 1, faz: Gesto("conta nos dedos")),
+                (t: 1.9, quem: 1, faz: Diz(["Eu lhe dei dez copeques. Faltam três de troco.", "O troco está errado. Conte de novo.", "Isso é troco que se dê a um cristão?"])),
+                (t: 5.1, quem: 0, faz: Gesto("abre as mãos")),
+                (t: 5.3, quem: 0, faz: Diz(["Deu cinco, e eu vi. Não me venha com histórias.", "Está certo, sim. Quem não sabe contar não compra.", "Contei na sua frente!"])),
+                (t: 8.3, quem: 1, faz: Gesto("ergue o dedo")),
+                (t: 8.5, quem: 1, faz: Diz(["Ladrão! Todo mundo aqui é testemunha!", "Na frente de Deus, eu dei dez!", "Vou chamar o guarda, ouviu?"])),
+                (t: 11.5, quem: 0, faz: Gesto("afasta com a mão")),
+                (t: 11.7, quem: 0, faz: Diz(["Chame. E suma da minha banca.", "Ladrão é quem me acusa. Fora!", "Tome os seus três copeques e não volte."])),
+                (t: 14.5, quem: 1, faz: Embora),
+                (t: 15.5, quem: 0, faz: Embora),
+            ],
+        ),
+        (
+            id: "bebado_enxotado",
+            junto: 7.0,
+            curiosos: 4,
+            papeis: [(tipos: [Mercador]), (tipos: [Operario, Velho])],
+            atos: [
+                (t: 0.0, quem: 0, faz: Encara(1)),
+                (t: 0.0, quem: 1, faz: Encara(0)),
+                (t: 0.6, quem: 0, faz: Diz(["Fora! E paga amanhã!", "Rua! Aqui não se bebe fiado!", "Já lhe disse que não volte sem dinheiro!"])),
+                (t: 1.2, quem: 0, faz: Empurra(1)),
+                (t: 4.4, quem: 1, faz: Encara(0)),
+                (t: 4.6, quem: 1, faz: Gesto("ergue o dedo")),
+                (t: 4.8, quem: 1, faz: Diz(["Eu fui funcionário! Funcionário público!", "Tenho uma filha, senhor! Uma filha!", "O senhor não sabe com quem fala!"])),
+                (t: 8.0, quem: 0, faz: Gesto("afasta com a mão")),
+                (t: 8.2, quem: 0, faz: Diz(["Vá curar isso em casa.", "Funcionário! Todos foram alguma coisa.", "Ande, ande."])),
+                (t: 10.5, quem: 1, faz: Embora),
+                (t: 11.5, quem: 0, faz: Embora),
+            ],
+            ajuda: Some((papel: 1, dica: "Amparar o homem", feito: "ajudou", consciencia: 1.5, diz: ["Obrigado, moço. O senhor é uma alma.", "Deixe, deixe. Eu sei andar. Mas obrigado."])),
+        ),
+        (
+            id: "menino_e_maca",
+            junto: 14.0,
+            curiosos: 5,
+            papeis: [(posto: true), (tipos: [Menino])],
+            atos: [
+                (t: 0.0, quem: 1, faz: VaiA(0, 1.1)),
+                (t: 1.2, quem: 1, faz: Gesto("aponta o chão")),
+                (t: 2.0, quem: 1, faz: Foge(0)),
+                (t: 2.3, quem: 0, faz: Encara(1)),
+                (t: 2.4, quem: 0, faz: Gesto("ergue o dedo")),
+                (t: 2.5, quem: 0, faz: Diz(["Pega! Pega o moleque!", "Ladrão! A minha maçã!", "Segurem esse menino!"])),
+                (t: 6.1, quem: 0, faz: Diz(["Todo dia é isso. Todo santo dia.", "Um dia eu pego esse diabo.", "E ninguém faz nada!"])),
+                (t: 8.6, quem: 1, faz: Embora),
+                (t: 9.1, quem: 0, faz: Embora),
+            ],
+            ajuda: Some((papel: 0, dica: "Pagar a maçã do menino (1 copeque)", feito: "esmola", consciencia: 1.5, copeques: -1, diz: ["Deus lhe pague. Mas esse moleque ainda me mata.", "Pois pague, se tem pena. Eu não tenho."])),
+        ),
+        (
+            id: "tombo",
+            curiosos: 3,
+            papeis: [(tipos: [Velho])],
+            atos: [
+                (t: 0.0, quem: 0, faz: Cai),
+                (t: 0.3, quem: 0, faz: Diz(["Ai! As minhas pernas...", "Valha-me Deus!", "Ai, ai, ai."])),
+                (t: 2.6, quem: 0, faz: Encara(0)),
+                (t: 3.0, quem: 0, faz: Gesto("mão no peito")),
+                (t: 6.0, quem: 0, faz: Diz(["Ninguém vê um velho no chão.", "No meu tempo acudiam.", "Já passa. Já passa."])),
+                (t: 9.0, quem: 0, faz: Gesto("enxuga a testa")),
+                (t: 12.0, quem: 0, faz: Embora),
+            ],
+            ajuda: Some((papel: 0, dica: "Amparar o velho", feito: "ajudou", consciencia: 2.0, diz: ["Deus lhe pague, filho.", "Obrigado, obrigado. Ainda há gente nesta cidade."])),
+        ),
+        (
+            id: "circular",
+            junto: 12.0,
+            curiosos: 2,
+            papeis: [(tipos: [Guarda]), (tipos: [Velho, Operario])],
+            atos: [
+                (t: 0.0, quem: 1, faz: Encara(0)),
+                (t: 0.0, quem: 0, faz: VaiA(1, 1.5)),
+                (t: 1.5, quem: 0, faz: Gesto("afasta com a mão")),
+                (t: 1.7, quem: 0, faz: Diz(["Circular, circular! Aqui não é lugar de parar.", "Documentos. E depois, andando.", "O senhor de novo? Circulando."])),
+                (t: 4.7, quem: 1, faz: Gesto("abre as mãos")),
+                (t: 4.9, quem: 1, faz: Diz(["Já vou, já vou. Um homem não pode nem tomar ar.", "Estou só descansando, excelência.", "Vou, vou. Para onde, é que eu não sei."])),
+                (t: 7.5, quem: 1, faz: Embora),
+                (t: 8.5, quem: 0, faz: Embora),
+            ],
+        ),
+    ],
+)

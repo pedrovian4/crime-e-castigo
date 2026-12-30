@@ -32,10 +32,13 @@ const PARADA: f32 = 0.8;
 #[derive(Clone, Copy)]
 pub enum Trecho {
     Corpos,
-    Multidao,
+    /// A multidão em três tempos: ver quem está em volta, andar, e trocar quem está na rua.
+    Ver,
+    Mover,
+    Habitar,
 }
 
-static GASTO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static GASTO: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// Soma ao trecho o tempo até o valor devolvido sair de cena.
 #[must_use]
@@ -141,6 +144,7 @@ fn espiar(
     boleias: Query<&GlobalTransform, With<Boleeiro>>,
     mut caes: Query<(&Transform, &mut Cao), Without<Jogador>>,
     assento: Res<Assento>,
+    palco: Option<Res<crate::povo::cenas::Palco>>,
     mut embarcar: MessageWriter<Embarcar>,
     mut sair: MessageWriter<AppExit>,
 ) {
@@ -190,6 +194,8 @@ fn espiar(
         // Do lado da perna que coça.
         "!cocar" => Some((0.75, -1.0, 0.30)),
         "!corpo" => Some((2.6, 1.0, 0.75)),
+        // A cena de rua em curso (`--cena`), vista do lado de onde o jogador está.
+        "!cena" => Some((5.0, 0.0, 1.0)),
         "!lado" => Some((0.3, 3.0, 0.75)),
         "!coche" => Some((1.6, 3.4, 1.15)),
         // O cavalo atrelado, de três quartos, e o coche inteiro de perfil.
@@ -205,13 +211,16 @@ fn espiar(
             boleias.iter().map(|b| (b.translation(), b.rotation())).collect()
         } else if GESTOS.iter().any(|(nome, _)| nome == id) {
             caes.iter().map(|(c, _)| (c.translation, c.rotation)).collect()
+        } else if id == "!cena" {
+            let aqui = transform.translation.xz();
+            palco.iter().flat_map(|p| &p.ativas).map(|cena| (Vec3::new(cena.centro.x, 0.0, cena.centro.y), Quat::from_rotation_arc(Vec3::NEG_Z, (aqui - cena.centro).extend(0.0).xzy().normalize_or(Vec3::X)))).take(1).collect()
         } else if id == "!elenco" {
             elenco.iter().filter(|(p, _)| p.ficha == *distancia as usize).map(|(_, t)| (t.translation, t.rotation)).collect()
         } else {
             gente.iter().map(|p| (p.translation, p.rotation)).collect()
         };
         perto.sort_by(|a, b| a.0.xz().distance(saida).total_cmp(&b.0.xz().distance(saida)));
-        if let Some(&(onde, giro)) = perto.get(if id == "!elenco" { 0 } else { *distancia as usize }) {
+        if let Some(&(onde, giro)) = perto.get(if id == "!elenco" || id == "!cena" { 0 } else { *distancia as usize }) {
             if let Some((_, Some(gesto))) = GESTOS.iter().find(|(nome, _)| nome == id)
                 && let Some((_, mut cao)) = caes.iter_mut().find(|(c, _)| c.translation == onde)
             {
@@ -308,8 +317,8 @@ fn percorrer(
                 resumo(&mut medicao.quadros_ms)
             );
             let quadros = medicao.quadros_ms.len().max(1) as f64;
-            let [corpos, multidao] = [Trecho::Corpos, Trecho::Multidao].map(|t| GASTO[t as usize].load(Ordering::Relaxed) as f64 / 1e6 / quadros);
-            println!("CPU por quadro: corpos {corpos:.3} ms, multidão {multidao:.3} ms");
+            let [corpos, ver, mover, habitar] = [Trecho::Corpos, Trecho::Ver, Trecho::Mover, Trecho::Habitar].map(|t| GASTO[t as usize].load(Ordering::Relaxed) as f64 / 1e6 / quadros);
+            println!("CPU por quadro: corpos {corpos:.3} ms, multidão {:.3} ms (ver {ver:.3}, mover {mover:.3}, habitar {habitar:.3})", ver + mover + habitar);
         }
         sair.write(AppExit::Success);
     }

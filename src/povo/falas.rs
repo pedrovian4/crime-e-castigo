@@ -72,6 +72,8 @@ pub struct Falas {
     /// Quem gosta dele fia; quem desconfia cobra mais e antes.
     pub fia: Vec<String>,
     pub caro: Vec<String>,
+    /// Dois conhecidos que se cruzam na rua.
+    pub saudacoes: Vec<String>,
 }
 
 impl Falas {

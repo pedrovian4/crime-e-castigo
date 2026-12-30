@@ -12,6 +12,7 @@ use crate::{
     povo::corpos::{Corpos, mirada},
     povo::marcha::{self, GradeDeGente, Vizinho},
     povo::almas::{self, Cidade, Paradeiro},
+    povo::lacos::{self, Guia, Laco, Par},
     povo::memoria::{Atitude, Boatos, Contos, Feito, Lembranca, Memoria},
     povo::olhar::Fita,
     povo::rumos::Rumos,
@@ -144,6 +145,14 @@ pub struct Pessoa {
     pub(crate) encarado: f32,
     /// A altura do chão onde pisa (a calçada é um degrau), e onde isso foi medido.
     pub(crate) piso: (Vec2, f32),
+    /// Anda acompanhando alguém (`lacos.rs`).
+    pub par: Option<Par>,
+    /// Um gesto pedido de fora (cumprimento, cena de rua): qual de `GESTOS` e desde quando.
+    pub ato: Option<(u8, f32)>,
+    /// Quando cumprimentou alguém pela última vez.
+    pub(crate) saudou: f32,
+    /// Faz parte de uma cena de rua (`cenas.rs`): qual.
+    pub em_cena: Option<u32>,
 }
 
 /// Uma reação a caminho: entre entender e agir passa um tempo, diferente para cada um.
@@ -248,14 +257,23 @@ impl Pessoa {
             atitude: Atitude::Neutra,
             encarado: 0.0,
             piso: (Vec2::splat(f32::MAX), 0.0),
+            par: None,
+            ato: None,
+            saudou: -60.0,
+            em_cena: None,
         }
     }
 
     /// Sai de cena: o corpo fica à disposição de outra alma, ou de um passante.
     fn sair(&mut self, agora: f32) {
-        (self.alma, self.destino, self.chegou, self.entra) = (None, None, false, false);
+        (self.alma, self.destino, self.chegou, self.entra, self.par) = (None, None, false, false, None);
         (self.recolhido, self.solto_em) = (true, agora);
         (self.estado, self.base, self.pendente, self.suspeita) = (Estado::Andando, Estado::Andando, None, 0.0);
+    }
+
+    /// Não tem reação a caminho.
+    pub(crate) fn pendente_nenhum(&self) -> bool {
+        self.pendente.is_none()
     }
 
     /// Para os testes de outros módulos: um operário qualquer, e o mesmo posto numa roda.
@@ -499,25 +517,50 @@ const CHEGOU: f32 = 0.6;
 
 /// Guarda a rua como está para o quadro seguinte: quem anda decide olhando esta foto, e não a
 /// decisão dos outros. Entram os pedestres, o jogador e o meio de cada roda de conversa.
-fn enxergar(mut grade: ResMut<GradeDeGente>, jogador: Single<(&Transform, &Jogador)>, gente: Query<(Entity, &Pessoa, &Transform), Without<Jogador>>, rodas: Res<Rodas>) {
-    let _t = cronometrar(Trecho::Multidao);
+fn enxergar(
+    mut grade: ResMut<GradeDeGente>,
+    jogador: Single<(&Transform, &Jogador)>,
+    gente: Query<(Entity, &Pessoa, &Transform), Without<Jogador>>,
+    rodas: Res<Rodas>,
+    mut guias: Local<std::collections::HashSet<u32>>,
+) {
+    let _t = cronometrar(Trecho::Ver);
     grade.limpar();
     let (eu, jogador) = *jogador;
     let centro = eu.translation.xz();
     // O jogador é um estudante como outro qualquer: cedem a ele ou não conforme quem são.
-    grade.por(Vizinho { chave: u32::MAX, em: centro, vel: jogador.velocidade, raio: RAIO, vez: marcha::vez(Tipo::Estudante) });
+    grade.por(Vizinho { chave: u32::MAX, em: centro, vel: jogador.velocidade, raio: RAIO, vez: marcha::vez(Tipo::Estudante), grupo: 0 });
     let longe = (DESVIA_ATE + marcha::VISTA).powi(2);
+    // Quem guia alguém: o grupo tem o número de quem vai à frente.
+    guias.clear();
+    guias.extend(gente.iter().filter_map(|(_, p, _)| p.par.filter(|_| !p.recolhido).map(|par| par.lider.index_u32())));
+    let vizinho = |entidade: Entity, p: &Pessoa, em: Vec2| {
+        let parado = matches!(p.estado, Estado::Roda | Estado::Posto | Estado::Atendendo);
+        let grupo = match p.par {
+            Some(par) => par.lider.index_u32() + 1,
+            None if guias.contains(&entidade.index_u32()) => entidade.index_u32() + 1,
+            None => 0,
+        };
+        Vizinho { chave: entidade.index_u32(), em, vel: if parado { Vec2::ZERO } else { p.vel }, raio: RAIO, vez: if parado { marcha::FIXO } else { marcha::vez(p.tipo) }, grupo }
+    };
     for (entidade, p, transform) in &gente {
         let em = transform.translation.xz();
         if p.recolhido || em.distance_squared(centro) > longe {
             continue;
         }
-        let parado = matches!(p.estado, Estado::Roda | Estado::Posto | Estado::Atendendo);
-        grade.por(Vizinho { chave: entidade.index_u32(), em, vel: if parado { Vec2::ZERO } else { p.vel }, raio: RAIO, vez: if parado { marcha::FIXO } else { marcha::vez(p.tipo) } });
+        let eu = vizinho(entidade, p, em);
+        grade.por(eu);
+        // Quem anda colado a alguém fecha o vão: ninguém passa pelo meio de um casal.
+        if let Some((_, guia, onde)) = p.par.filter(|par| par.laco.colados() && p.estado == Estado::Andando).and_then(|par| gente.get(par.lider).ok()) {
+            let guia = vizinho(Entity::PLACEHOLDER, guia, onde.translation.xz());
+            if guia.em.distance_squared(em) < 1.2 * 1.2 {
+                grade.por(lacos::meio(&Vizinho { grupo: eu.grupo, ..guia }, &eu));
+            }
+        }
     }
     // Ninguém corta uma conversa pelo meio.
     for (k, roda) in rodas.rodas.iter().enumerate().filter(|(_, r)| r.gente.len() > 1 && r.centro.distance_squared(centro) < longe) {
-        grade.por(Vizinho { chave: u32::MAX - 1 - k as u32, em: roda.centro, vel: Vec2::ZERO, raio: 0.55, vez: marcha::FIXO });
+        grade.por(Vizinho { chave: u32::MAX - 1 - k as u32, em: roda.centro, vel: Vec2::ZERO, raio: 0.55, vez: marcha::FIXO, grupo: 0 });
     }
 }
 
@@ -531,8 +574,9 @@ fn mover(
     rumos: Option<Res<Rumos>>,
     jogador: Single<&Transform, With<Jogador>>,
     mut gente: Query<(Entity, &mut Pessoa, &mut Transform), Without<Jogador>>,
+    mut guias: Local<bevy::platform::collections::HashMap<Entity, Option<Guia>>>,
 ) {
-    let _t = cronometrar(Trecho::Multidao);
+    let _t = cronometrar(Trecho::Mover);
     let rumos = rumos.as_deref();
     let dt = tempo.delta_secs();
     if dt == 0.0 {
@@ -544,6 +588,20 @@ fn mover(
     let alvo_do_guarda = busca.visto_em;
     let agora = tempo.elapsed_secs();
     let (grade, centro) = (&*grade, jogador.translation.xz());
+    // Quem guia alguém: onde está e para onde vai, para quem o acompanha.
+    guias.clear();
+    for (_, p, _) in &gente {
+        if let Some(par) = p.par.filter(|_| !p.recolhido) {
+            guias.entry(par.lider).or_insert(None);
+        }
+    }
+    for (lider, guia) in guias.iter_mut() {
+        let Ok((_, p, transform)) = gente.get(*lider) else { continue };
+        let em = transform.translation.xz();
+        let frente = p.vel.try_normalize().filter(|_| p.vel.length_squared() > 0.09).unwrap_or((mapa.nos[p.para as usize] + p.desvio - em).normalize_or(Vec2::X));
+        *guia = Some(Guia { em, vel: p.vel, frente, de: p.de, para: p.para, destino: p.destino, anda: p.estado == Estado::Andando && !p.recolhido, semente: p.semente });
+    }
+    let guias = &*guias;
     gente.par_iter_mut().for_each(|(entidade, mut p, mut transform)| {
         if p.sente > 0.0 {
             p.sente = (p.sente - 0.08 * dt).max(0.0);
@@ -561,9 +619,23 @@ fn mover(
         let mut rumo_do_corpo = None;
         match p.estado {
             Estado::Andando => {
+                // Quem acompanha alguém vai aonde ele for; se ele parou, fugiu ou sumiu, segue só.
+                let guia = p.par.and_then(|par| {
+                    let guia = guias.get(&par.lider).copied().flatten().filter(|g| g.semente == par.semente && g.anda && g.em.distance_squared(aqui) < 15.0 * 15.0 && (p.alma.is_none() || p.destino == g.destino));
+                    guia.map(|g| (par, g))
+                });
+                match guia {
+                    Some((_, g)) => {
+                        (p.de, p.para) = (g.de, g.para);
+                        if p.alma.is_none() {
+                            p.destino = g.destino;
+                        }
+                    }
+                    None => p.par = None,
+                }
                 let falta = mapa.nos[p.para as usize] + p.desvio - aqui;
                 let d = falta.length();
-                if d < CHEGOU {
+                if d < CHEGOU && guia.is_none() {
                     let (em, veio_de) = (p.para, p.de);
                     p.de = em;
                     match p.destino.zip(rumos).map(|(destino, rumos)| rumos.rumo(destino)).filter(|rumo| rumo.falta(em).is_some()) {
@@ -586,7 +658,7 @@ fn mover(
                 // De tempos em tempos alguém diminui e olha para trás, ou para e apalpa o bolso.
                 if p.hesita_em == 0.0 {
                     p.hesita_em = agora + p.sorte.entre(15.0, 110.0);
-                } else if agora >= p.hesita_em {
+                } else if agora >= p.hesita_em && guia.is_none() {
                     p.hesita_em = agora + p.sorte.entre(60.0, 120.0);
                     if matches!(p.tipo, Tipo::Mercador | Tipo::Senhora) && p.sorte.ate(2) == 0 {
                         p.apalpa = (agora, agora + 2.4);
@@ -595,7 +667,10 @@ fn mover(
                     }
                 }
                 let hesita = if agora < p.apalpa.1 { 0.0 } else if agora < p.espia_ate { 0.45 } else { 1.0 };
-                let mut quer = falta / d.max(1e-3) * p.velocidade * p.porte.sqrt() * pressa * cisma * hesita;
+                let mut quer = match guia {
+                    Some((par, g)) => lacos::seguir(aqui, lacos::posto(par.laco, par.lugar, g.em, g.frente, |ponto| colisao.livre(ponto, RAIO)), g.vel, p.velocidade * pressa) * cisma,
+                    None => falta / d.max(1e-3) * p.velocidade * p.porte.sqrt() * pressa * cisma * hesita,
+                };
                 // Quem tem medo dele passa longe e aperta o passo: muda de calçada.
                 if p.atitude == Atitude::ComMedo {
                     let dele = aqui - centro;
@@ -606,7 +681,8 @@ fn mover(
                 }
                 if aqui.distance_squared(centro) < DESVIA_ATE * DESVIA_ATE {
                     let feitio = marcha::feitio(p.tipo);
-                    let eu = Vizinho { chave: entidade.index_u32(), em: aqui, vel: p.vel, raio: RAIO, vez: marcha::vez(p.tipo) };
+                    let grupo = p.par.map_or(if guias.contains_key(&entidade) { entidade.index_u32() + 1 } else { 0 }, |par| par.lider.index_u32() + 1);
+                    let eu = Vizinho { chave: entidade.index_u32(), em: aqui, vel: p.vel, raio: RAIO, vez: marcha::vez(p.tipo), grupo };
                     let lembra = if agora < p.lado.1 { p.lado.0 } else { 0 };
                     // Quem ficou preso tempo demais numa passagem estreita força a passagem.
                     let desvio = if agora < p.fura_ate { marcha::Desvio::default() } else { marcha::desviar(&eu, quer, grade, lembra) };
@@ -772,7 +848,7 @@ fn habitar(
     mut sorte: Local<Option<Sorte>>,
 ) {
     let (Some(rumos), Some(mut moradores)) = (rumos, moradores) else { return };
-    let _t = cronometrar(Trecho::Multidao);
+    let _t = cronometrar(Trecho::Habitar);
     let agora = tempo.elapsed_secs();
     let (centro, frente) = (jogador.translation.xz(), jogador.forward().xz().normalize_or(Vec2::NEG_Y));
     let sorte = sorte.get_or_insert_with(|| Sorte::nova(31));
@@ -785,11 +861,27 @@ fn habitar(
     // Quem foi longe demais sai de cena; quem está fora dela fica à disposição.
     let (mut livres, mut passantes): (Vec<(Entity, Tipo)>, Vec<(Entity, Tipo, Vec2)>) = (Vec::new(), Vec::new());
     let (mut rodizio, mut ativos) = (0usize, 0usize);
+    let mut guiam = std::collections::HashSet::new();
+    // Quem vai sozinho a algum lugar: quem sair de casa para o mesmo lugar pode ir junto.
+    struct Sozinho {
+        quem: Entity,
+        alvo: u16,
+        em: Vec2,
+        tipo: Tipo,
+        semente: f32,
+        rota: (u32, u32),
+    }
+    let mut sozinhos: Vec<Sozinho> = Vec::new();
     for (entidade, mut p, transform) in &mut gente {
         if !p.solto {
             continue;
         }
         rodizio += 1;
+        if let Some(par) = p.par.filter(|_| !p.recolhido) {
+            guiam.insert(par.lider);
+        } else if let Some(alvo) = p.destino.filter(|_| p.alma.is_some() && p.estado == Estado::Andando && !p.recolhido) {
+            sozinhos.push(Sozinho { quem: entidade, alvo, em: transform.translation.xz(), tipo: p.tipo, semente: p.semente, rota: (p.de, p.para) });
+        }
         let em = transform.translation.xz();
         let longe = em.distance_squared(centro) > LONGE * LONGE;
         match p.alma {
@@ -801,7 +893,8 @@ fn habitar(
                     livres.push((entidade, p.tipo));
                 }
             }
-            None if !p.recolhido && longe => {
+            // Na chegada a um bairro ninguém viu nada ainda: os passantes se refazem, e vêm acompanhados.
+            None if !p.recolhido && (longe || (primeiro && em.distance_squared(centro) > 40.0 * 40.0)) => {
                 p.sair(agora);
                 if primeiro {
                     livres.push((entidade, p.tipo));
@@ -816,10 +909,15 @@ fn habitar(
             Some(_) => ativos += 1,
             None => {
                 ativos += 1;
-                passantes.push((entidade, p.tipo, em));
+                // Quem está numa cena de rua não some no meio dela.
+                if p.em_cena.is_none() {
+                    passantes.push((entidade, p.tipo, em));
+                }
             }
         }
     }
+
+    sozinhos.retain(|s| !guiam.contains(&s.quem));
 
     // O rodízio das almas: onde cada uma está agora, e o que isso pede do corpo.
     let quantas = if primeiro { cidade.almas.len() } else { RODIZIO.min(cidade.almas.len()) };
@@ -844,7 +942,7 @@ fn habitar(
             // O que viveu em cena vai para a alma; o que a alma ouviu fora de cena vem para o corpo.
             (memorias[i].fatos, p.memoria.ouviu) = (p.memoria.fatos, memorias[i].ouviu);
             // Quem está reagindo a alguma coisa termina primeiro.
-            if !matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Voltando) || p.pendente.is_some() {
+            if !matches!(p.estado, Estado::Andando | Estado::Roda | Estado::Voltando) || p.pendente.is_some() || p.em_cena.is_some() {
                 continue;
             }
             p.entra = entra;
@@ -890,7 +988,21 @@ fn habitar(
         let em = match onde {
             Paradeiro::Indo { volta, .. } => {
                 (p.de, p.para) = if volta { (b, a) } else { (a, b) };
-                ponto + p.desvio
+                // Dois que vão ao mesmo lugar à mesma hora vão juntos, se são de andar juntos.
+                let sorteio = sorte.entre(0.0, 1.0);
+                let junto = sozinhos.iter().position(|s| s.alvo == alvo && s.em.distance_squared(ponto) < 25.0 * 25.0 && escondido(s.em)).filter(|_| sorteio < 0.6);
+                match junto.and_then(|k| Laco::entre(sozinhos[k].tipo, alma.tipo, sorteio / 0.6).map(|laco| (sozinhos.swap_remove(k), laco))) {
+                    Some((guia, laco)) => {
+                        (p.de, p.para) = guia.rota;
+                        p.par = Some(Par { lider: guia.quem, semente: guia.semente, laco, lugar: 1 });
+                        let frente = (mapa.nos[guia.rota.1 as usize] - guia.em).normalize_or(Vec2::X);
+                        lacos::posto(laco, 1, guia.em, frente, |ponto| colisao.livre(ponto, RAIO))
+                    }
+                    None => {
+                        sozinhos.push(Sozinho { quem: entidade, alvo, em: ponto + p.desvio, tipo: alma.tipo, semente: p.semente, rota: (p.de, p.para) });
+                        ponto + p.desvio
+                    }
+                }
             }
             Paradeiro::Em { destino, .. } => {
                 let no = rumos.no(destino);
@@ -913,10 +1025,38 @@ fn habitar(
         let Some(de) = (0..3).find_map(|_| mapa.no_perto(centro, 45.0, LONGE - 30.0, sorte).filter(|&no| escondido(mapa.nos[no as usize]))) else { break };
         let Ok((_, mut p, mut transform)) = gente.get_mut(entidade) else { continue };
         (p.recolhido, p.estado, p.base, p.destino, p.chegou) = (false, Estado::Andando, Estado::Andando, None, false);
-        (p.de, p.para) = (de, proxima_esquina(&mapa, de, de, &mut p.sorte));
+        (p.de, p.para, p.par) = (de, proxima_esquina(&mapa, de, de, &mut p.sorte), None);
         let em = mapa.nos[de as usize] + p.desvio;
         transform.translation = Vec3::new(em.x, 0.0, em.y);
         (ativos, novos) = (ativos + 1, novos + 1);
+        // Muitos vêm acompanhados: um amigo, a mulher, o filho, o criado. Às vezes dois.
+        let (guia, para, velocidade, semente, tipo, figura) = (entidade, p.para, p.velocidade, p.semente, p.tipo, p.figura);
+        let frente = (mapa.nos[para as usize] - mapa.nos[de as usize]).normalize_or(Vec2::X);
+        let quantos = match sorte.ate(100) {
+            0..55 => 0,
+            55..92 => 1,
+            _ => 2,
+        };
+        for lugar in 1..=quantos {
+            let sorteio = sorte.entre(0.0, 1.0);
+            // O terceiro só entra em grupo de amigos ou colegas.
+            let Some((k, laco)) = livres.iter().enumerate().find_map(|(k, &(_, outro))| Laco::entre(tipo, outro, sorteio).filter(|l| lugar == 1 || matches!(l, Laco::Amigos | Laco::Colegas)).map(|laco| (k, laco))) else { break };
+            let (seguidor, _) = livres.swap_remove(k);
+            let Ok((_, mut q, mut transform)) = gente.get_mut(seguidor) else { continue };
+            (q.recolhido, q.estado, q.base, q.destino, q.chegou) = (false, Estado::Andando, Estado::Andando, None, false);
+            (q.de, q.para, q.velocidade) = (de, para, velocidade);
+            // Dois do mesmo tipo lado a lado não podem ser a mesma pessoa duas vezes.
+            if q.tipo == tipo {
+                q.figura = figura + u32::from(lugar);
+            }
+            q.par = Some(Par { lider: guia, semente, laco, lugar });
+            let ali = lacos::posto(laco, lugar, em, frente, |ponto| colisao.livre(ponto, RAIO));
+            transform.translation = Vec3::new(ali.x, 0.0, ali.y);
+            (ativos, novos) = (ativos + 1, novos + 1);
+            if laco != Laco::Amigos && laco != Laco::Colegas {
+                break;
+            }
+        }
     }
     // Gente demais para a hora: recolhe, um por quadro, um passante que ninguém vê.
     let mut sobram = ativos.saturating_sub(cabem + 6);
@@ -947,7 +1087,10 @@ fn habitar(
     }
 
     if primeiro {
-        info!("almas: {} com corpo às {:.1} h, {ativos} de {rodizio} corpos na rua (cabem {cabem})", corpo.iter().flatten().count(), relogio.hora);
+        let andam = gente.iter().filter(|(_, p, _)| p.solto && !p.recolhido && p.estado == Estado::Andando).count();
+        let pares: Vec<Entity> = gente.iter().filter(|(_, p, _)| !p.recolhido).filter_map(|(_, p, _)| p.par.map(|par| par.lider)).collect();
+        let juntos = pares.len() + pares.iter().collect::<std::collections::HashSet<_>>().len();
+        info!("almas: {} com corpo às {:.1} h, {ativos} de {rodizio} corpos na rua (cabem {cabem}); dos {andam} que andam, {juntos} vão acompanhados", corpo.iter().flatten().count(), relogio.hora);
     }
 
     // As rodas de conversa que ficaram para trás mudam de esquina.
@@ -1449,6 +1592,13 @@ fn prosear(
         if roda.linha >= conversa.len() {
             (roda.conversa, roda.linha) = (sorte.ate(falas.conversas.len()), 0);
             roda.proxima += sorte.entre(3.0, 8.0);
+        }
+        // Quem ouve concorda com a cabeça, no meio da frase do outro.
+        let ouvinte = roda.gente[sorte.ate(roda.gente.len())];
+        if ouvinte != vez && let Ok((mut q, _)) = gente.get_mut(ouvinte) {
+            if q.estado == Estado::Roda {
+                q.queixo = agora + sorte.entre(0.9, 2.0);
+            }
         }
     }
 

@@ -433,4 +433,13 @@
         "Para o senhor é um copeque a mais. E o dinheiro na mão antes.",
         "Pague primeiro. Já me contaram umas coisas.",
     ],
+    saudacoes: [
+        "Bom dia!",
+        "Deus o guarde.",
+        "Como passa?",
+        "Meus respeitos.",
+        "Salve, vizinho!",
+        "Ainda vivo, hein?",
+        "Lembranças em casa.",
+    ],
 )

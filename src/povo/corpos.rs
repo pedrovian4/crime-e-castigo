@@ -25,7 +25,7 @@ use crate::{
     config::Config,
     povo::esqueleto::{Animo, Esqueleto, MAX_ELOS, No, Papel, maos_soltas},
     povo::gente::Tipo,
-    povo::gestos::{Gestual, Gesto, Palco, gesticular},
+    povo::gestos::{GESTOS, Gestual, Gesto, Palco, gesticular},
     povo::jeito::{Jeito, Momento},
     jogo::jogador::Jogador,
     medicao::{Trecho, cronometrar},
@@ -870,7 +870,9 @@ fn animar(
         });
         // Quem fala gesticula a cada frase; quem espera, de vez em quando. Só de perto.
         let palco = Palco { falando, parado: postura.parado, frio: ((10.0 - atmosfera.graus) / 15.0).clamp(0.0, 1.0).max(0.6 * atmosfera.chuva), devoto: matches!(pessoa.tipo, Tipo::Velho | Tipo::Senhora | Tipo::Mulher), inquieto: jeito.inquieto, semente: postura.semente };
-        let gesto = if perto && !postura.tonto && pessoa.sente < 0.3 { corpo.gestual.viver(agora, &palco) } else { None };
+        // O gesto pedido de fora (um cumprimento, uma cena de rua) passa na frente, mesmo andando.
+        let pedido = pessoa.ato.and_then(|(qual, desde)| GESTOS.get(qual as usize).filter(|g| agora >= desde && agora - desde < g.duracao()).map(|g| (g, agora - desde)));
+        let gesto = if perto && !postura.tonto && pessoa.sente < 0.3 { pedido.or_else(|| corpo.gestual.viver(agora, &palco)) } else { None };
         posar(esqueleto, &animo, aponta, gesto, &corpo.juntas, &mut juntas);
     }
     for (boleeiro, transform, mut corpo) in &mut cocheiros {
