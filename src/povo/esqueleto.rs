@@ -11,6 +11,8 @@ use bevy::math::{Affine3A, Quat, Vec2, Vec3};
 use bevy::transform::components::Transform;
 
 use crate::mundo::malha::suave;
+use crate::povo::gestos::Ancora;
+use crate::povo::jeito::Jeito;
 
 pub const MAX_ELOS: usize = 64;
 
@@ -131,6 +133,8 @@ pub struct Animo {
     pub preso: [Vec3; 2],
     /// De longe o passo vai sem as variações de um passo para o outro.
     pub simples: bool,
+    /// O jeito de corpo de quem anda (`jeito.rs`). O neutro deixa a pose como ela é.
+    pub jeito: Jeito,
 }
 
 fn limpo(nome: &str) -> String {
@@ -554,7 +558,7 @@ impl Esqueleto {
         let corre = suave(2.2, 3.6, a.rapidez);
         // No passeio o pé fica mais tempo no chão; na pressa, menos.
         let apoio = (0.62 - 0.08 * (a.rapidez - 1.3)).clamp(0.57, 0.67);
-        Andar { perna: self.perna(), anda: suave(0.08, 0.5, a.rapidez), corre, passada: self.passada(a.rapidez), apoio: mistura(apoio, 0.36, corre) }
+        Andar { perna: self.perna(), anda: suave(0.08, 0.5, a.rapidez), corre, passada: self.passada(a.rapidez) * a.jeito.passada, apoio: mistura(apoio, 0.36, corre) }
     }
 
     /// Quanto os pés se afastam da linha do meio, em fração do repouso. A largura muda de um
@@ -580,6 +584,7 @@ impl Esqueleto {
     /// Onde o pé `s` fica chapado no chão neste ponto do passo (x e z, no referencial do modelo)
     /// e em que fração do balanço vai. `None`: está apoiado, e o ponto não devia sair do lugar no mundo.
     pub fn pegada(&self, a: &Animo, s: usize) -> (Vec2, Option<f32>) {
+        let a = &Animo { ciclo: a.jeito.manco(a.ciclo), ..*a };
         let m = self.andar(a);
         let u = (a.ciclo + 0.5 * s as f32).rem_euclid(1.0);
         let lado = if s == 0 { 1.0 } else { -1.0 };
@@ -642,6 +647,9 @@ impl Esqueleto {
         if a.sentado {
             return self.sentada(a);
         }
+        // Quem manca vive o ciclo torto: passa depressa pela perna que dói.
+        let a = &Animo { ciclo: a.jeito.manco(a.ciclo), ..*a };
+        let j = a.jeito;
         let m = self.andar(a);
         let Andar { perna, anda, corre, passada, apoio } = m;
         let largo = (passada / (1.6 * perna)).min(1.8);
@@ -653,10 +661,12 @@ impl Esqueleto {
         // A bacia gira com a perna da frente, deixa cair o lado livre logo que o outro pé sai do
         // chão e vai para cima do pé de apoio. Na curva o corpo todo pende para dentro.
         let gira = -0.085 * largo * anda * fi.cos();
-        let tomba = 0.06 * anda * (1.0 - corre) * (fi + 0.44).sin();
+        let tomba = 0.06 * anda * (1.0 - corre) * (fi + 0.44).sin() * j.gingado;
         let na_curva = -(0.05 * a.rapidez.min(3.0) * a.curva).clamp(-0.09, 0.09);
-        let mut pende = (0.025 + 0.02 * a.rapidez.min(2.0)) * anda + 0.20 * corre + (0.02 * a.impeto).clamp(-0.07, 0.09);
-        let vai = 0.022 * anda * (1.0 - corre) * (fi - 0.3).sin() + 0.014 * parado * (a.tempo * 0.31 + a.semente).sin();
+        // Quem perdeu o prumo balança devagar, para os lados e para a frente.
+        let (oscila, cai) = ((a.tempo * 0.9 + a.semente).sin() * j.oscila, (a.tempo * 0.63 + a.semente * 1.7).sin() * j.oscila);
+        let mut pende = (0.025 + 0.02 * a.rapidez.min(2.0)) * anda + 0.20 * corre + (0.02 * a.impeto).clamp(-0.07, 0.09) + j.curva + 0.05 * cai;
+        let vai = 0.022 * anda * (1.0 - corre) * (fi - 0.3).sin() * j.gingado + 0.014 * parado * (a.tempo * 0.31 + a.semente).sin() + 0.03 * oscila;
         // Avança mais devagar no alto do passo e mais depressa embaixo.
         let avanca = -0.008 * anda * (1.0 - corre) * (2.0 * (fi - TAU * 0.31)).sin();
         if a.tonto {
@@ -677,11 +687,12 @@ impl Esqueleto {
             let u = passo.rem_euclid(1.0);
             // Cada balanço ergue o pé um pouco mais ou um pouco menos que o anterior.
             let varia = if a.simples { 0.0 } else { desvio_do_passo(a.semente + 7.0 + s as f32, (passo - apoio).floor() as i32) };
-            let erguer = perna * (0.03 + 0.215 * corre) * (1.0 + 0.3 * varia);
-            let (z, y, inclina) = pisada(u, passada, apoio, erguer, mistura(1.3, 0.95, corre), sola);
+            // Quem arrasta o pé mal o tira do chão e quase não empurra com a ponta.
+            let erguer = perna * (0.03 + 0.215 * corre) * (1.0 + 0.3 * varia) * (1.0 - 0.8 * j.arrasta);
+            let (z, y, inclina) = pisada(u, passada, apoio, erguer, mistura(1.3, 0.95, corre) * (1.0 - 0.5 * j.arrasta), sola);
             let (r, preso) = (self.tornozelo[s], a.preso[s]);
             tornozelo[s] = Vec3::new(r.x * self.largura(a, &m, s) + preso.x, r.y + y * anda.max(0.8 * a.no_lugar), r.z + (z + self.torto(a, lado)) * anda + preso.z);
-            let abre = Quat::from_rotation_y(preso.y + lado * 0.10 * anda);
+            let abre = Quat::from_rotation_y(preso.y + lado * (0.10 * anda + j.abre_pes));
             pe[s] = abre * Quat::from_rotation_x(inclina * anda);
             // Quando o calcanhar sobe, os dedos continuam deitados no chão até a junta travar.
             dedos[s] = abre * Quat::from_rotation_x((inclina.min(0.0) + Sola::dedos_em(inclina)) * anda);
@@ -697,14 +708,17 @@ impl Esqueleto {
         let respiro = 0.008 * (a.tempo * 1.6 + a.semente).sin();
         let pelve = Quat::from_rotation_y(gira) * Quat::from_rotation_z(tomba + 0.5 * na_curva) * Quat::from_rotation_x(pende * 0.4);
         // O peito gira ao contrário da bacia e a linha dos ombros pende ao contrário da do quadril.
-        let peito = Quat::from_rotation_y(-0.7 * gira + 0.04 * calmo * parado) * Quat::from_rotation_z(na_curva - 0.5 * tomba) * Quat::from_rotation_x(pende + respiro);
+        // O tronco de quem manca cai para cima da perna que dói enquanto ela apoia.
+        let dolorida = if j.manca < 0.0 { a.ciclo } else { a.ciclo + 0.5 }.rem_euclid(1.0);
+        let sobre_ela = if j.manca != 0.0 && dolorida < apoio { 0.07 * j.manca * anda * (PI * dolorida / apoio).sin().powi(2) } else { 0.0 };
+        let peito = Quat::from_rotation_y(-0.7 * gira + 0.04 * calmo * parado) * Quat::from_rotation_z(na_curva - 0.5 * tomba + sobre_ela - 0.10 * oscila) * Quat::from_rotation_x(pende + respiro);
         // A cabeça não acompanha o giro do peito, e desconta o sobe e desce: quando o corpo sobe, o queixo desce um pouco.
-        let cabeca = Quat::from_rotation_y(a.olhar) * Quat::from_rotation_x(a.aceno + 0.25 * pende + 0.03 * anda * (1.0 - corre) * (0.5 - onda));
+        let cabeca = Quat::from_rotation_y(a.olhar) * Quat::from_rotation_x(a.aceno + 0.25 * pende + 0.03 * anda * (1.0 - corre) * (0.5 - onda) - j.queixo);
 
         let mut braco = [Vec3::NEG_Y; 2];
         let mut antebraco = [Vec3::NEG_Y; 2];
         // Os braços vão mais para trás do que para a frente, crescem com a pressa e quase param no passo lento.
-        let vaivem = (0.26 * anda * (a.rapidez / 1.3).powf(1.4)).min(1.15);
+        let vaivem = (0.26 * anda * (a.rapidez / 1.3).powf(1.4)).min(1.15) * j.balanco;
         let centro = mistura(0.05, -0.087, anda * (1.0 - corre));
         for s in 0..2 {
             let lado = if s == 0 { 1.0 } else { -1.0 };
@@ -713,21 +727,17 @@ impl Esqueleto {
             // O braço vai à frente junto com a perna do outro lado, um nada atrasado.
             let mut frente = -lado * vaivem * mais * (fi - 0.15).cos() + centro + 0.04 * calmo * lado * parado;
             // O cotovelo é passivo: dobra mais com o braço na frente e chega atrasado.
-            let mut dobra = mistura(0.20, 0.41, anda) - lado * 0.20 * anda * (vaivem / 0.26).min(1.5) * (fi - 0.56).cos() + 1.1 * corre;
-            let mut abre = 0.10 + 0.05 * corre;
+            // Ombros tensos colam os braços no corpo e dobram os cotovelos; caídos, soltam.
+            let mut dobra = mistura(0.20, 0.41, anda) - lado * 0.20 * anda * (vaivem / 0.26).min(1.5) * (fi - 0.56).cos() + 1.1 * corre + 0.18 * j.ombros.max(0.0);
+            let mut abre = 0.10 + 0.05 * corre - 0.05 * j.ombros;
             if a.tonto {
                 // Braços abertos, batendo no ar para achar o equilíbrio.
                 frente = if s == 0 { 1.2 + (a.tempo * 17.0).sin() * 0.5 } else { 0.9 + (a.tempo * 13.0).cos() * 0.5 };
                 (dobra, abre) = (0.5 + 0.2 * s as f32, 0.9);
             } else if a.falando {
-                // Quem fala gesticula com a mão direita.
-                if s == 1 {
-                    frente = 0.50 + (a.tempo * 5.5 + a.semente).sin() * 0.22;
-                    dobra = 1.35 + (a.tempo * 7.0 + a.semente).cos() * 0.3;
-                    abre = 0.16;
-                } else {
-                    dobra = 0.5;
-                }
+                // Quem fala traz as mãos um pouco à frente; os gestos vêm de `gestos.rs`.
+                frente += 0.10;
+                dobra += 0.25;
             }
             braco[s] = membro(lado, abre, frente);
             antebraco[s] = membro(lado, abre - 0.10 - 0.12 * dobra, frente + dobra);
@@ -739,6 +749,25 @@ impl Esqueleto {
     /// Onde a pose põe o punho do lado `s`, no referencial do modelo (de frente para +Z).
     pub fn punho(&self, pose: &Pose, s: usize) -> Vec3 {
         self.ombro[s] + pose.desloca + pose.peito * (pose.braco[s] * self.braco[s] + pose.antebraco[s] * self.antebraco[s])
+    }
+
+    /// Comprimento do braço do lado `s`, do ombro ao punho: a medida dos gestos.
+    pub fn alcance(&self, s: usize) -> f32 {
+        self.braco[s] + self.antebraco[s]
+    }
+
+    /// Um ponto do corpo em que os gestos se apoiam, no referencial do modelo, para a mão do lado `s`.
+    pub fn ancora(&self, pose: &Pose, ancora: Ancora, s: usize) -> Vec3 {
+        let meio = (self.ombro[0] + self.ombro[1]) * 0.5 + pose.desloca;
+        let braco = self.alcance(s);
+        match ancora {
+            Ancora::Ombro => self.ombro[s] + pose.desloca,
+            // A boca fica um palmo abaixo do alto da cabeça e à frente do pescoço.
+            Ancora::Rosto => Vec3::new(0.0, self.altura + 0.04, meio.z + 0.02) + pose.desloca,
+            Ancora::Quadril => self.quadril[s] + pose.desloca + Vec3::X * self.quadril[s].x.signum() * 0.07,
+            Ancora::Peito => meio + Vec3::new(0.0, -0.30 * braco, 0.20 * braco),
+            Ancora::OutraMao => self.punho(pose, 1 - s),
+        }
     }
 
     /// Leva o punho do lado `s` a um ponto, no referencial do modelo. O cotovelo dobra para
@@ -1097,6 +1126,42 @@ pub mod testes {
             (frente, tras) = (frente.max(angulo), tras.max(-angulo));
         }
         assert!(tras > frente + 5.0 && (22.0..40.0).contains(&(frente + tras)), "braço {frente} graus à frente e {tras} atrás");
+    }
+
+    #[test]
+    fn o_jeito_muda_o_corpo_e_o_neutro_nao() {
+        use crate::povo::gente::Tipo;
+        let e = Esqueleto::novo(&boneco()).unwrap();
+        let pose = |jeito: Jeito, ciclo: f32| e.postura(&Animo { rapidez: 1.0, ciclo, tempo: 3.0, simples: true, jeito, ..Default::default() });
+        let neutra = pose(Jeito::NEUTRO, 0.3);
+        // O velho vai curvado, de queixo baixo, e levanta menos o pé.
+        let velho = Jeito::do_tipo(Tipo::Velho);
+        let curvo = pose(velho, 0.3);
+        let frente = |p: &Pose| (p.peito * Vec3::Y).z;
+        assert!(frente(&curvo) > frente(&neutra) + 0.15, "tronco do velho {} e o neutro {}", frente(&curvo), frente(&neutra));
+        // No meio do balanço, acima da altura de repouso do tornozelo.
+        let repouso = pose(Jeito::NEUTRO, 0.3).tornozelo[0].y;
+        let pe_no_ar = |j: Jeito| pose(j, 0.84).tornozelo[0].y - repouso;
+        assert!(pe_no_ar(velho) < 0.85 * pe_no_ar(Jeito::NEUTRO), "o velho ergue o pé {} m e o neutro {}", pe_no_ar(velho), pe_no_ar(Jeito::NEUTRO));
+        // O guarda vai de queixo alto; o operário balança mais os braços que a senhora.
+        let nariz = |p: &Pose| (p.cabeca * Vec3::Z).y;
+        assert!(nariz(&pose(Jeito::do_tipo(Tipo::Guarda), 0.3)) > nariz(&neutra) + 0.05);
+        let braco = |j: Jeito| (0..50).map(|k| pose(j, k as f32 / 50.0).braco[0].z).fold(f32::MIN, f32::max);
+        assert!(braco(Jeito::do_tipo(Tipo::Operario)) > braco(Jeito::do_tipo(Tipo::Senhora)) + 0.05);
+        // Com qualquer jeito a perna alcança o chão e a bacia não dá tranco.
+        for tipo in [Tipo::Operario, Tipo::Mercador, Tipo::Estudante, Tipo::Guarda, Tipo::Mulher, Tipo::Senhora, Tipo::Velho, Tipo::Menino] {
+            let jeito = Jeito::do_tipo(tipo).variado(2.1);
+            let mut antes: Option<f32> = None;
+            for k in 0..=200 {
+                let p = pose(jeito, k as f32 / 200.0);
+                let mundo = armar(&e, &p);
+                for s in 0..2 {
+                    assert!(mundo[elo(&e, Papel::Pe(s))].1.distance(p.tornozelo[s]) < 5e-3, "{tipo:?}: o pé {s} não alcança no ciclo {}", k as f32 / 200.0);
+                }
+                assert!(antes.is_none_or(|a| (a - p.desloca.y).abs() < 0.006), "{tipo:?}: a bacia deu um tranco");
+                antes = Some(p.desloca.y);
+            }
+        }
     }
 
     #[test]

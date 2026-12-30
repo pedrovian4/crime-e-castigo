@@ -14,6 +14,8 @@ use crate::{
     config::Config,
     povo::corpos::{Corpos, DESPE, Molde, Junta, LONGE, OLHOS, posar, vestir},
     povo::esqueleto::Animo,
+    povo::gestos::{Gestual, Palco},
+    povo::jeito::Jeito,
     povo::olhar::{Cena, Modos, rumo_de},
     povo::rosto::{Cara, Genio, Rosto},
     jogo::eventos::Historia,
@@ -111,6 +113,7 @@ pub struct Personagem {
     repouso: f32,
     rumo: f32,
     rosto: Rosto,
+    gestual: Gestual,
     /// Quando entrou em cena.
     desde: f32,
     /// A última legenda dele que já ganhou voz.
@@ -192,7 +195,7 @@ fn escalar(
         let para_a_rua = (lugar.vista - ponto).try_normalize().unwrap_or(Vec2::NEG_Y);
         let repouso = f32::atan2(-para_a_rua.x, -para_a_rua.y);
         commands.spawn((
-            Personagem { ficha, lugar: em.clone(), repouso, rumo: repouso, rosto: Rosto::novo(ficha as f32 * 1.7, genio(quem)), desde: tempo.elapsed_secs(), dito: String::new(), corpo: None },
+            Personagem { ficha, lugar: em.clone(), repouso, rumo: repouso, rosto: Rosto::novo(ficha as f32 * 1.7, genio(quem)), gestual: Gestual::default(), desde: tempo.elapsed_secs(), dito: String::new(), corpo: None },
             Transform::from_xyz(ponto.x, 0.0, ponto.y).with_rotation(Quat::from_rotation_y(repouso)),
             Visibility::default(),
         ));
@@ -328,9 +331,12 @@ fn animar(
         p.rosto.olhar_para(&cena, agora, dt);
         let cabeca = p.rosto.olhar.cabeca();
         let aceno = if falando { (agora * 6.0 + semente).sin() * 0.05 } else { 0.0 };
-        let animo = Animo { tempo: agora, semente, falando, olhar: cabeca.x, aceno: aceno - cabeca.y, ..default() };
+        let jeito = Jeito::do_elenco(ficha.id).unwrap_or_default();
+        let animo = Animo { tempo: agora, semente, falando, olhar: cabeca.x, aceno: aceno - cabeca.y, jeito, ..default() };
+        // O elenco gesticula ao falar e não fica de estátua enquanto espera.
+        let gesto = p.gestual.viver(agora, &Palco { falando, parado: true, inquieto: jeito.inquieto, semente, ..default() });
         if let Some(corpo) = &p.corpo {
-            posar(esqueleto, &animo, None, &corpo.juntas, &mut juntas);
+            posar(esqueleto, &animo, None, gesto, &corpo.juntas, &mut juntas);
         }
         if let Ok(mut pesos) = rostos.get_mut(raiz) {
             p.rosto.expressar(pesos.weights_mut(), alvos, Cara::default(), agora, dt);

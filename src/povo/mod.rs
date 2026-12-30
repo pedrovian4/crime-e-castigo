@@ -8,6 +8,8 @@ pub mod elenco;
 pub mod esqueleto;
 pub mod falas;
 pub mod gente;
+pub mod gestos;
+pub mod jeito;
 pub mod marcha;
 pub mod multidao;
 pub mod olhar;

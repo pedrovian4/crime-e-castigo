@@ -25,6 +25,8 @@ use crate::{
     config::Config,
     povo::esqueleto::{Animo, Esqueleto, MAX_ELOS, No, Papel, maos_soltas},
     povo::gente::Tipo,
+    povo::gestos::{Gestual, Gesto, Palco, gesticular},
+    povo::jeito::{Jeito, Momento},
     jogo::jogador::Jogador,
     medicao::{Trecho, cronometrar},
     povo::multidao::{DETALHE, Pessoa, VULTO_ATE},
@@ -173,6 +175,9 @@ pub struct Corpo {
     ultimo: Vec2,
     rapidez: f32,
     andar: Andar,
+    /// O jeito de corpo desta pessoa, sem o que o momento soma.
+    jeito: Jeito,
+    gestual: Gestual,
     rosto: Rosto,
     /// Alguém fala por perto, ou houve um barulho: onde e até quando interessa.
     chamado: Option<(Vec3, f32)>,
@@ -617,7 +622,7 @@ fn encarnar(
                 let base = Transform::from_rotation(meia_volta * molde.esqueleto.acerto).with_scale(Vec3::splat(pessoa.porte));
                 let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
                 let ciclo = pessoa.figura as f32 * 0.137;
-                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, andar: Andar::default(), rosto: Rosto::novo(pessoa.semente, Genio::da_rua(pessoa.semente)), chamado: None });
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo, ultimo: transform.translation.xz(), rapidez: 0.0, andar: Andar::default(), gestual: Gestual::default(), jeito: Jeito::do_tipo(pessoa.tipo).variado(pessoa.semente), rosto: Rosto::novo(pessoa.semente, Genio::da_rua(pessoa.semente)), chamado: None });
                 ensombrar(&mut commands, pessoa.vulto, VULTO_ATE);
                 novos += 1;
             }
@@ -644,7 +649,7 @@ fn encarnar(
                 let semente = boleeiro.figura as f32 * 1.7;
                 let base = Transform::from_xyz(0.0, -molde.esqueleto.assento(), 0.0).with_rotation(meia_volta * molde.esqueleto.acerto);
                 let (raiz, juntas) = reserva.vestir(&mut commands, &corpos.moldes, indice, entidade, base);
-                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, andar: Andar::default(), rosto: Rosto::novo(semente, Genio::da_rua(semente)), chamado: None });
+                commands.entity(entidade).insert(Corpo { molde: indice, raiz, juntas, ciclo: 0.0, ultimo: transform.translation().xz(), rapidez: 0.0, andar: Andar::default(), gestual: Gestual::default(), jeito: Jeito::NEUTRO, rosto: Rosto::novo(semente, Genio::da_rua(semente)), chamado: None });
                 ensombrar(&mut commands, boleeiro.vulto, DETALHE);
                 novos += 1;
             }
@@ -662,9 +667,12 @@ type Juntas<'w, 's, 'a> = Query<'w, 's, &'a mut Transform, (With<Junta>, Without
 
 /// Leva a pose pedida aos ossos do corpo. Serve à gente de rua, aos cocheiros e ao elenco:
 /// cada um traz a sua consulta de juntas.
-pub fn posar<F: QueryFilter>(esqueleto: &Esqueleto, animo: &Animo, aponta: Option<(Vec3, f32)>, do_corpo: &[Entity], juntas: &mut Query<&mut Transform, F>) {
+pub fn posar<F: QueryFilter>(esqueleto: &Esqueleto, animo: &Animo, aponta: Option<(Vec3, f32)>, gesto: Option<(&Gesto, f32)>, do_corpo: &[Entity], juntas: &mut Query<&mut Transform, F>) {
     let mut locais = [Quat::IDENTITY; MAX_ELOS];
     let mut pose = esqueleto.postura(animo);
+    if let Some((gesto, t)) = gesto {
+        gesticular(esqueleto, &mut pose, gesto, t);
+    }
     if animo.bolso > 0.0 {
         esqueleto.mao_ao_bolso(&mut pose, animo.bolso);
     }
@@ -764,6 +772,7 @@ impl Corpo {
 
 fn animar(
     tempo: Res<Time>,
+    atmosfera: Res<crate::atmosfera::luz::Atmosfera>,
     corpos: Res<Corpos>,
     jogador: Single<&Transform, With<Jogador>>,
     mut gente: Query<(&Pessoa, &Transform, &mut Corpo), (Without<Jogador>, Without<Boleeiro>)>,
@@ -786,9 +795,18 @@ fn animar(
         corpo.ultimo = lugar;
         let porte = pessoa.porte;
         let rumo = transform.rotation.to_euler(EulerRot::YXZ).0;
+        let postura = pessoa.postura();
+        // O momento soma ao jeito: frio e chuva encolhem, o calor arrasta, o medo aperta o passo.
+        let jeito = corpo.jeito.com(&Momento {
+            bebida: if pessoa.tipo == Tipo::Operario && atmosfera.noite > 0.5 && (postura.semente * 7.3).sin() > 0.8 { 0.8 } else { 0.0 },
+            frio: ((10.0 - atmosfera.graus) / 15.0).clamp(0.0, 1.0).max(0.6 * atmosfera.chuva),
+            calor: ((atmosfera.graus - 24.0) / 8.0).clamp(0.0, 1.0) * (1.0 - atmosfera.chuva),
+            medo: postura.cara.medo,
+            carga: 0.0,
+        });
         if andou < 2.0 {
             let corpo = &mut *corpo;
-            corpo.ciclo = corpo.andar.passo(corpo.ciclo, &mut corpo.rapidez, andou, rumo, |r| esqueleto.passada(r), porte, dt);
+            corpo.ciclo = corpo.andar.passo(corpo.ciclo, &mut corpo.rapidez, andou, rumo, |r| esqueleto.passada(r) * jeito.passada, porte, dt);
         } else {
             corpo.andar.soltar();
             corpo.andar.rumo = rumo;
@@ -799,7 +817,6 @@ fn animar(
             corpo.andar.soltar();
             continue;
         }
-        let postura = pessoa.postura();
         let olhos = transform.translation + Vec3::Y * (esqueleto.altura + OLHOS) * pessoa.porte;
         let cabeca = corpo.encarar(alvos, olhos, transform.rotation, aqui, postura.comigo, postura.cara, &mut rostos, agora, dt);
         let falando = postura.parado && corpo.rosto.dizendo(agora);
@@ -830,6 +847,7 @@ fn animar(
             curva: andar.curva,
             preso: [Vec3::ZERO; 2],
             simples: !perto,
+            jeito,
         };
         if perto && !postura.tonto {
             animo.preso = corpo.andar.prender(esqueleto, &animo, transform, porte);
@@ -842,7 +860,10 @@ fn animar(
             let peso = ((agora - desde) / 0.3).min((ate - agora) / 0.4).clamp(0.0, 1.0);
             (Vec3::new(-para_la.x, 0.10, -para_la.z), peso * peso * (3.0 - 2.0 * peso))
         });
-        posar(esqueleto, &animo, aponta, &corpo.juntas, &mut juntas);
+        // Quem fala gesticula a cada frase; quem espera, de vez em quando. Só de perto.
+        let palco = Palco { falando, parado: postura.parado, frio: ((10.0 - atmosfera.graus) / 15.0).clamp(0.0, 1.0).max(0.6 * atmosfera.chuva), devoto: matches!(pessoa.tipo, Tipo::Velho | Tipo::Senhora | Tipo::Mulher), inquieto: jeito.inquieto, semente: postura.semente };
+        let gesto = if perto && !postura.tonto && pessoa.sente < 0.3 { corpo.gestual.viver(agora, &palco) } else { None };
+        posar(esqueleto, &animo, aponta, gesto, &corpo.juntas, &mut juntas);
     }
     for (boleeiro, transform, mut corpo) in &mut cocheiros {
         let Molde { esqueleto, alvos, .. } = &corpos.moldes[corpo.molde];
@@ -874,7 +895,7 @@ fn animar(
             sentado: true,
             ..default()
         };
-        posar(esqueleto, &animo, None, &corpo.juntas, &mut juntas);
+        posar(esqueleto, &animo, None, None, &corpo.juntas, &mut juntas);
     }
 }
 
@@ -885,7 +906,7 @@ mod testes {
 
     /// Arranca, anda numa curva e para. Devolve o quanto o pior pé de apoio saiu do lugar no
     /// mundo, em metros, entre os instantes `de` e `ate`, e o ponto do ciclo em que ficou.
-    fn pior_escorregao(porte: f32, raio: f32, prende: bool, (de, ate): (f32, f32)) -> (f32, f32) {
+    fn pior_escorregao(porte: f32, raio: f32, prende: bool, (de, ate): (f32, f32), jeito: Jeito) -> (f32, f32) {
         let e = Esqueleto::novo(&boneco()).unwrap();
         let dt = 1.0 / 60.0;
         let (mut andar, mut ciclo, mut rapidez) = (Andar::default(), 0.0, 0.0);
@@ -902,9 +923,9 @@ mod testes {
             let rumo = Vec3::new(-angulo.sin(), 0.0, angulo.cos());
             let transform = Transform::from_xyz(lugar.x, 0.0, lugar.y).looking_to(rumo, Vec3::Y);
             let giro = transform.rotation.to_euler(EulerRot::YXZ).0;
-            ciclo = andar.passo(ciclo, &mut rapidez, lugar.distance(ultimo), giro, |r| e.passada(r), porte, dt);
+            ciclo = andar.passo(ciclo, &mut rapidez, lugar.distance(ultimo), giro, |r| e.passada(r) * jeito.passada, porte, dt);
             ultimo = lugar;
-            let mut animo = Animo { rapidez: rapidez / porte.sqrt(), ciclo, simples: true, ..default() };
+            let mut animo = Animo { rapidez: rapidez / porte.sqrt(), ciclo, simples: true, jeito, ..default() };
             if prende {
                 animo.preso = andar.prender(&e, &animo, &transform, porte);
             }
@@ -926,12 +947,24 @@ mod testes {
     #[test]
     fn o_pe_de_apoio_fica_onde_pisou_na_curva_arrancando_e_parando() {
         for porte in [0.95, 1.0, 1.05] {
-            let (preso, _) = pior_escorregao(porte, 2.0, true, (0.0, 16.0));
+            let (preso, _) = pior_escorregao(porte, 2.0, true, (0.0, 16.0), Jeito::NEUTRO);
             assert!(preso < 0.005, "com porte {porte} o pé preso andou {preso} m");
         }
         // Sem prender, o pé gira com o corpo na curva: é o defeito que o apoio conserta.
-        let (solto, _) = pior_escorregao(1.0, 2.0, false, (3.0, 11.0));
+        let (solto, _) = pior_escorregao(1.0, 2.0, false, (3.0, 11.0), Jeito::NEUTRO);
         assert!(solto > 0.03, "sem prender o pé só andou {solto} m: o teste não prova nada");
+    }
+
+    #[test]
+    fn com_qualquer_jeito_o_pe_de_apoio_fica_onde_pisou() {
+        for tipo in [Tipo::Operario, Tipo::Mercador, Tipo::Estudante, Tipo::Guarda, Tipo::Mulher, Tipo::Senhora, Tipo::Velho, Tipo::Menino] {
+            let jeito = Jeito::do_tipo(tipo).variado(1.3).com(&Momento { bebida: 0.5, frio: 0.5, ..default() });
+            let (preso, _) = pior_escorregao(1.0, 2.0, true, (0.0, 16.0), jeito);
+            assert!(preso < 0.005, "com o jeito de {tipo:?} o pé preso andou {preso} m");
+        }
+        // Sem prender, e em linha reta, só quem manca patina: o ciclo torto não segue o chão.
+        let (reto, _) = pior_escorregao(1.0, 4000.0, false, (3.0, 11.0), Jeito::do_tipo(Tipo::Senhora));
+        assert!(reto < 0.004, "a senhora patinou {reto} m em linha reta");
     }
 
     #[test]
@@ -939,7 +972,7 @@ mod testes {
         // Em linha reta, em velocidade de cruzeiro e sem prender, o pé de apoio não patina,
         // qualquer que seja o porte.
         for porte in [0.9, 1.1] {
-            let (reto, _) = pior_escorregao(porte, 4000.0, false, (3.0, 11.0));
+            let (reto, _) = pior_escorregao(porte, 4000.0, false, (3.0, 11.0), Jeito::NEUTRO);
             assert!(reto < 0.004, "com porte {porte} o pé patinou {reto} m em linha reta");
         }
     }
