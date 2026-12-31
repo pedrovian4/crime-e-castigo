@@ -85,6 +85,11 @@ pub struct Atmosfera {
     /// Quanto a roupa de quem está na rua está molhada, e quanta lama há na barra (0 a 1).
     pub gente_molhada: f32,
     pub lama: f32,
+    /// Debaixo de teto, de 0 a 1: a luz do céu quase não entra, a chuva não cai e a rua se ouve
+    /// de longe. Quem leva o jogador para dentro de casa é que escreve aqui.
+    pub dentro: f32,
+    /// O ouvido de quem acabou de fazer o que fez, de 1 a 0: a cidade volta aos poucos.
+    pub surdo: f32,
 }
 
 impl Atmosfera {
@@ -258,6 +263,8 @@ struct Pintura {
     /// Caminho já andado pelas duas camadas de nuvens.
     deriva: Vec4,
     relampago: bool,
+    /// O `dentro` da última pintura: entrar ou sair de casa repinta na hora.
+    dentro: f32,
 }
 
 /// Abaixo desta altura quem ilumina é o céu da noite branca, vindo do alto.
@@ -383,9 +390,12 @@ fn aplicar(
     let agora = tempo.elapsed_secs();
     let relampago = clima.clarao > 0.003;
     let passou = pintura.quando.map_or(PINTURA, |q| agora - q);
-    if passou < PINTURA && !relampago && !pintura.relampago {
+    if passou < PINTURA && !relampago && !pintura.relampago && (pintura.dentro - atmosfera.dentro).abs() < 0.02 {
         return;
     }
+    pintura.dentro = atmosfera.dentro;
+    // Dentro de casa sobra um resto da luz do céu, pelas frestas.
+    let do_ceu = 1.0 - 0.82 * atmosfera.dentro;
     // Quem já estava na rua quando o jogo abre na chuva já está molhado.
     if pintura.quando.is_none() {
         (atmosfera.gente_molhada, atmosfera.lama) = (if clima.ar.chuva > 0.05 { 1.0 } else { 0.0 }, clima.molhado);
@@ -405,7 +415,7 @@ fn aplicar(
     // O clarão do relâmpago é luz fria que vem de todo lado, sem sombra.
     let raio = Vec3::new(0.72, 0.82, 1.0) * clima.clarao;
     // Parte da luz do céu vai pelo shader, que a faz vir de cima; o resto é ambiente plano.
-    *ambiente = GlobalAmbientLight { color: cor(c.ceu_luz.lerp(Vec3::splat(0.6), 0.5)), brightness: c.ceu_brilho * 0.4 + 4500.0 * clima.clarao, ..default() };
+    *ambiente = GlobalAmbientLight { color: cor(c.ceu_luz.lerp(Vec3::splat(0.6), 0.5)), brightness: (c.ceu_brilho * 0.4 + 4500.0 * clima.clarao) * do_ceu, ..default() };
     fundo.0 = cor(c.horizonte);
     neblina.color = cor(c.horizonte + raio * 0.5);
     neblina.directional_light_color = cor(if de_dia { c.clarao } else { c.horizonte });
@@ -470,8 +480,8 @@ fn aplicar(
         d.sol = rumo.extend(0.0);
         d.disco = if rumo.y > -0.03 { disco.extend(0.0) } else { Vec4::ZERO };
         d.luz = direcao.extend(0.0);
-        d.ambiente = (ceu_luz * 0.6).extend(0.0);
-        d.ricochete = (rebatida + ceu_luz * 0.08).extend(0.0);
+        d.ambiente = (ceu_luz * 0.6 * do_ceu).extend(0.0);
+        d.ricochete = ((rebatida + ceu_luz * 0.08) * do_ceu).extend(0.0);
         d.janela = Vec4::new(2.6, 2.6, 2.6, acesas);
         d.nuvem = ((horizonte.lerp(clarao, 0.55) * 1.2 + 0.03) * escura + raio * 0.5).extend(nublado);
         d.sombra_nuvem = (zenite.lerp(horizonte, 0.5) * 0.85 * escura).extend(0.0);

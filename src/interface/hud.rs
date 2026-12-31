@@ -106,6 +106,11 @@ fn montar(
             children![
                 letra("Crime e Castigo", 54.0, Color::srgb(0.98, 0.95, 0.88)),
                 letra("São Petersburgo, julho de 1865", 21.0, Color::srgb(0.72, 0.68, 0.60)),
+                // O aviso: o crime do livro é jogado, e quem não quiser pode só lê-lo.
+                (
+                    letra("Este jogo põe um assassinato nas mãos de quem joga.\nNas opções, a cena do crime pode ficar só narrada.", 15.0, Color::srgb(0.52, 0.49, 0.44)),
+                    Node { margin: UiRect::top(px(54)), ..default() },
+                ),
             ],
         ));
     }

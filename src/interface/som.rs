@@ -274,7 +274,8 @@ fn leitos(tempo: Res<Time>, atmosfera: Res<Atmosfera>, clima: Res<Clima>, opcoes
     for (leito, mut saida) in &mut fundos {
         // A cidade de dia é feita de gente: é ela que abaixa quando ele para.
         let abafa = if matches!(leito, Leito::Dia) { 1.0 - paranoia.abafa } else { 1.0 };
-        let alvo = volume_do_leito(leito, atmosfera.noite, &clima) * opcoes.ambiente * abafa;
+        // Dentro de casa a cidade fica do outro lado da parede.
+        let alvo = volume_do_leito(leito, atmosfera.noite, &clima) * opcoes.ambiente * abafa * (1.0 - 0.85 * atmosfera.dentro) * (1.0 - 0.75 * atmosfera.surdo);
         let atual = saida.volume().to_linear();
         if (alvo - atual).abs() > 0.004 {
             saida.set_volume(Volume::Linear(atual + (alvo - atual) * passo));

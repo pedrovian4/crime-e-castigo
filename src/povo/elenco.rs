@@ -14,7 +14,7 @@ use crate::{
     config::Config,
     povo::corpos::{Corpos, DESPE, Molde, Junta, LONGE, OLHOS, posar, vestir},
     povo::esqueleto::Animo,
-    povo::gestos::{Gestual, Palco},
+    povo::gestos::{self, GESTOS, Gestual, Palco},
     povo::jeito::Jeito,
     povo::olhar::{Cena, Modos, rumo_de},
     povo::rosto::{Cara, Genio, Rosto},
@@ -105,6 +105,41 @@ struct Corpo {
     feitio: Feitio,
 }
 
+/// O que o corpo faz na marca de uma cena dirigida.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pose {
+    DePe,
+    /// As duas mãos ocupadas com alguma coisa miúda.
+    Ocupada,
+    /// A mão aberta, erguida devagar, e o medo no rosto.
+    Pasma,
+    Caida,
+}
+
+/// A marca de um personagem numa cena dirigida: de onde entra, onde fica e como.
+#[derive(Clone, Copy, Debug)]
+pub struct Marca {
+    pub quem: &'static str,
+    /// Onde aparece, no mapa.
+    pub de: Vec2,
+    /// Para onde anda e onde fica.
+    pub em: Vec2,
+    /// Para onde se vira ao chegar, se não encara o jogador.
+    pub giro: f32,
+    pub pose: Pose,
+    pub encara: bool,
+    /// A que passo anda até a marca, em m/s.
+    pub passo: f32,
+}
+
+/// As cenas dirigidas (`jogo/crime.rs`) escrevem aqui quem está em cena e onde. Quem tem
+/// marca não espera de pé num lugar do mapa: anda até ela e faz o que ela manda.
+#[derive(Resource, Default)]
+pub struct Direcao(pub Vec<Marca>);
+
+/// O lugar de quem está numa cena dirigida.
+const EM_CENA: &str = "cena";
+
 #[derive(Component)]
 pub struct Personagem {
     pub ficha: usize,
@@ -119,12 +154,22 @@ pub struct Personagem {
     /// A última legenda dele que já ganhou voz.
     dito: String,
     corpo: Option<Corpo>,
+    /// Passadas já dadas a caminho da marca, e quanto já foi ao chão (de 0 a 1).
+    ciclo: f32,
+    chao: f32,
+    /// Há quanto tempo está na pose da marca.
+    posando: f32,
 }
 
 impl Personagem {
     /// Quem é, pelo nome da ficha.
     pub fn id(&self) -> &'static str {
         FICHAS[self.ficha].id
+    }
+
+    /// Está numa cena dirigida, e não de pé num lugar do mapa.
+    pub fn em_cena(&self) -> bool {
+        self.lugar == EM_CENA
     }
 }
 
@@ -171,6 +216,7 @@ fn escalar(
     mut commands: Commands,
     tempo: Res<Time>,
     historia: Res<Historia>,
+    direcao: Option<Res<Direcao>>,
     mapa: Res<Mapa>,
     colisao: Option<Res<Colisao>>,
     mut corpos: ResMut<Corpos>,
@@ -178,31 +224,52 @@ fn escalar(
     em_cena: Query<(Entity, &Personagem, &Transform)>,
     mut visto: Local<Vec<(String, String)>>,
 ) {
-    if *visto == historia.elenco {
+    // Quem a história pôs num lugar, e quem uma cena dirigida chamou.
+    let marcas = direcao.as_deref().map_or(&[][..], |d| d.0.as_slice());
+    let pedidos: Vec<(String, String)> = historia.elenco.iter().cloned().chain(marcas.iter().map(|m| (m.quem.to_owned(), EM_CENA.to_owned()))).collect();
+    if *visto == pedidos {
         return;
     }
-    visto.clone_from(&historia.elenco);
+    visto.clone_from(&pedidos);
     let mut ocupados: Vec<Vec2> = Vec::new();
     for (entidade, p, transform) in &em_cena {
-        if historia.elenco.iter().any(|(quem, em)| quem == FICHAS[p.ficha].id && *em == p.lugar) {
+        if pedidos.iter().any(|(quem, em)| quem == FICHAS[p.ficha].id && *em == p.lugar) {
             ocupados.push(transform.translation.xz());
         } else {
             commands.entity(entidade).despawn();
         }
     }
-    for (quem, em) in &historia.elenco {
+    for (quem, em) in &pedidos {
         let Some(ficha) = FICHAS.iter().position(|f| f.id == quem) else { continue };
         if em_cena.iter().any(|(_, p, _)| p.ficha == ficha && p.lugar == *em) {
             continue;
         }
-        let Some(lugar) = mapa.lugar(em) else { continue };
-        let ponto = posto(lugar.vista, lugar.alvo, ficha, &ocupados, &mapa, colisao.as_deref());
+        let (ponto, repouso) = if em == EM_CENA {
+            let Some(marca) = marcas.iter().find(|m| m.quem == quem) else { continue };
+            (marca.de, marca.giro)
+        } else {
+            let Some(lugar) = mapa.lugar(em) else { continue };
+            let ponto = posto(lugar.vista, lugar.alvo, ficha, &ocupados, &mapa, colisao.as_deref());
+            // De costas para a casa, olhando a rua por onde se chega.
+            let para_a_rua = (lugar.vista - ponto).try_normalize().unwrap_or(Vec2::NEG_Y);
+            (ponto, f32::atan2(-para_a_rua.x, -para_a_rua.y))
+        };
         ocupados.push(ponto);
-        // De costas para a casa, olhando a rua por onde se chega.
-        let para_a_rua = (lugar.vista - ponto).try_normalize().unwrap_or(Vec2::NEG_Y);
-        let repouso = f32::atan2(-para_a_rua.x, -para_a_rua.y);
         commands.spawn((
-            Personagem { ficha, lugar: em.clone(), repouso, rumo: repouso, rosto: Rosto::novo(ficha as f32 * 1.7, genio(quem)), gestual: Gestual::default(), desde: tempo.elapsed_secs(), dito: String::new(), corpo: None },
+            Personagem {
+                ficha,
+                lugar: em.clone(),
+                repouso,
+                rumo: repouso,
+                rosto: Rosto::novo(ficha as f32 * 1.7, genio(quem)),
+                gestual: Gestual::default(),
+                desde: tempo.elapsed_secs(),
+                dito: String::new(),
+                corpo: None,
+                ciclo: 0.0,
+                chao: 0.0,
+                posando: 0.0,
+            },
             Transform::from_xyz(ponto.x, 0.0, ponto.y).with_rotation(Quat::from_rotation_y(repouso)),
             Visibility::default(),
         ));
@@ -293,6 +360,7 @@ fn animar(
     tempo: Res<Time>,
     corpos: Res<Corpos>,
     historia: Res<Historia>,
+    direcao: Option<Res<Direcao>>,
     jogador: Single<&Transform, (With<Jogador>, Without<Personagem>, Without<Junta>)>,
     mut elenco: Query<(&mut Personagem, &mut Transform), Without<Junta>>,
     mut juntas: Query<&mut Transform, (With<Junta>, Without<Personagem>, Without<Jogador>)>,
@@ -305,12 +373,39 @@ fn animar(
     }
     for (mut p, mut transform) in &mut elenco {
         let ficha = &FICHAS[p.ficha];
+        // Numa cena dirigida, anda até a marca e faz o que ela manda.
+        let marca = direcao.as_deref().filter(|_| p.em_cena()).and_then(|d| d.0.iter().find(|m| m.quem == ficha.id)).copied();
+        let mut rapidez = 0.0;
+        let mut para_onde = None;
+        if let Some(marca) = marca {
+            let falta = marca.em - transform.translation.xz();
+            if falta.length() > 0.06 && marca.pose != Pose::Caida {
+                let passo = falta.normalize() * (marca.passo * dt).min(falta.length());
+                transform.translation += Vec3::new(passo.x, 0.0, passo.y);
+                rapidez = marca.passo;
+                p.ciclo += marca.passo * dt / 1.25;
+                para_onde = Some(f32::atan2(-falta.x, -falta.y));
+            }
+            p.chao = (p.chao + if marca.pose == Pose::Caida { dt / 0.45 } else { -dt }).clamp(0.0, 1.0);
+            p.posando = if rapidez == 0.0 && marca.pose != Pose::DePe { p.posando + dt } else { 0.0 };
+        }
         let ate_mim = jogador.translation - transform.translation;
         let distancia = ate_mim.xz().length();
-        let alvo = if distancia < ATENTO && distancia > 0.3 { f32::atan2(-ate_mim.x, -ate_mim.z) } else { p.repouso };
-        let falta = (alvo - p.rumo + PI).rem_euclid(TAU) - PI;
-        p.rumo += falta * (3.0 * dt).min(1.0);
-        transform.rotation = Quat::from_rotation_y(p.rumo);
+        let encara = marca.is_none_or(|m| m.encara);
+        let alvo = match para_onde {
+            Some(rumo) => rumo,
+            None if encara && distancia < ATENTO && distancia > 0.3 => f32::atan2(-ate_mim.x, -ate_mim.z),
+            None => marca.map_or(p.repouso, |m| m.giro),
+        };
+        if p.chao == 0.0 || rapidez > 0.0 {
+            let falta = (alvo - p.rumo + PI).rem_euclid(TAU) - PI;
+            p.rumo += falta * (if rapidez > 0.0 { 6.0 } else { 3.0 } * dt).min(1.0);
+        }
+        // Quem cai vai para o lado que a marca diz (`giro`), de bruços ou de costas conforme olhava.
+        let tombo = 1.5 * p.chao * p.chao * (3.0 - 2.0 * p.chao);
+        let para = marca.filter(|m| m.pose == Pose::Caida).map_or(p.rumo, |m| m.giro);
+        let eixo = Vec3::new(-para.cos(), 0.0, para.sin());
+        transform.rotation = Quat::from_axis_angle(eixo, tombo) * Quat::from_rotation_y(p.rumo);
 
         // A legenda é dele quando começa pelo nome: "Porfíri: ..." ou "Aliona Ivánovna: ...".
         let com_a_palavra = historia.na_tela.strip_prefix(ficha.nome).is_some_and(|resto| resto.starts_with([':', ' ']));
@@ -339,14 +434,32 @@ fn animar(
         let cabeca = p.rosto.olhar.cabeca();
         let aceno = if falando { (agora * 6.0 + semente).sin() * 0.05 } else { 0.0 };
         let jeito = Jeito::do_elenco(ficha.id).unwrap_or_default();
-        let animo = Animo { tempo: agora, semente, falando, olhar: cabeca.x, aceno: aceno - cabeca.y, jeito, ..default() };
-        // O elenco gesticula ao falar e não fica de estátua enquanto espera.
-        let gesto = p.gestual.viver(agora, &Palco { falando, parado: true, inquieto: jeito.inquieto, semente, ..default() });
+        let caido = p.chao > 0.0;
+        let animo = Animo { tempo: agora, semente, falando: falando && !caido, olhar: if caido { 0.0 } else { cabeca.x }, aceno: aceno - cabeca.y, jeito, rapidez, ciclo: p.ciclo, ..default() };
+        // O elenco gesticula ao falar e não fica de estátua enquanto espera; na marca, faz o que ela pede.
+        let posando = p.posando;
+        let posado = |nome: &str, ida: f32, volta: f32| {
+            let gesto = &GESTOS[gestos::indice(nome)? as usize];
+            // Entra no gesto e fica indo e vindo no meio dele, sem nunca voltar ao repouso.
+            let t = if posando <= ida { posando } else { ida + (volta - ida) * (0.5 - 0.5 * ((posando - ida) * 2.4).cos()) };
+            Some((gesto, t))
+        };
+        let gesto = match marca.map(|m| m.pose).filter(|_| rapidez == 0.0) {
+            Some(Pose::Ocupada) => posado("conta nos dedos", 0.4, 1.5),
+            Some(Pose::Pasma) => posado("afasta com a mão", 0.6, 0.9),
+            Some(Pose::Caida) => None,
+            _ if rapidez > 0.0 => None,
+            _ => p.gestual.viver(agora, &Palco { falando, parado: true, inquieto: jeito.inquieto, semente, ..default() }),
+        };
         if let Some(corpo) = &p.corpo {
             posar(esqueleto, &animo, None, gesto, &corpo.juntas, &mut juntas);
         }
         if let Ok(mut pesos) = rostos.get_mut(raiz) {
-            p.rosto.expressar(pesos.weights_mut(), alvos, Cara::default(), agora, dt);
+            let cara = match marca.map(|m| m.pose) {
+                Some(Pose::Pasma) => Cara { medo: 0.9, ..default() },
+                _ => Cara::default(),
+            };
+            p.rosto.expressar(pesos.weights_mut(), alvos, cara, agora, dt);
         }
     }
 }

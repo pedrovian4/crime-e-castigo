@@ -154,6 +154,8 @@ pub struct Vida {
     pub conhecidos: Vec<String>,
     /// Derrubou alguém a machado na rua: a polícia não esquece mais, e a vida caminha para a prisão.
     pub sem_volta: bool,
+    /// O que ele deixou para trás no crime e depois dele (`provas.rs`).
+    pub provas: Vec<crate::jogo::provas::Prova>,
 }
 
 impl Default for Vida {
@@ -185,6 +187,7 @@ impl Default for Vida {
             furtos: 0,
             conhecidos: vec!["stoliarny".into()],
             sem_volta: false,
+            provas: Vec::new(),
         }
     }
 }

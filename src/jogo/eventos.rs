@@ -22,7 +22,11 @@ use crate::{
 };
 
 /// O que o jogador faz no mundo e a história pode esperar (`vida::executar`).
-const FATOS_DO_MUNDO: [&str; 10] = ["penhorou", "resgatou", "dormiu", "bebeu", "comeu", "rezou", "vendeu", "pescou", "armou", "cacou"];
+const FATOS_DO_MUNDO: [&str; 21] = [
+    "penhorou", "resgatou", "dormiu", "bebeu", "comeu", "rezou", "vendeu", "pescou", "armou", "cacou",
+    // O que a cena do crime devolve (`crime.rs`).
+    "la_em_cima", "narrada", "matou", "desistiu", "revirou", "lizavieta_voltou", "lizavieta_cai", "lizavieta_viu", "koch", "saiu", "saiu_sem_nada",
+];
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Evento {
@@ -241,7 +245,7 @@ pub fn de_frente(ate: Vec2, olhar: Vec2) -> bool {
 }
 
 /// Um número de 0 a 1 que só depende do evento e da semente da vida.
-fn sorte_de(id: &str, semente: u64) -> f32 {
+pub fn sorte_de(id: &str, semente: u64) -> f32 {
     let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ semente.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     for b in id.bytes() {
         h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
@@ -733,7 +737,7 @@ fn carregar(mut commands: Commands, mapa: Res<Mapa>, config: Res<Config>) -> Res
 }
 
 /// Cada vida tem a sua sorte, tirada da semente da abertura.
-fn semente_da_vida(semente: u64, vida: u32) -> u64 {
+pub fn semente_da_vida(semente: u64, vida: u32) -> u64 {
     semente ^ (vida as u64).wrapping_mul(0x2545_F491_4F6C_DD1D)
 }
 
@@ -968,16 +972,43 @@ mod testes {
             }
         }
 
+        /// A cena do crime, como o apartamento a devolve ao roteiro (`crime.rs`): os fatos, e o
+        /// que as provas de uma cena descuidada pesam. Aqui se joga o livro: Lizavieta volta pela
+        /// sorte da vida, e quem ela encontra a mata; só quem revira ainda está lá quando Koch bate.
+        fn crime(&mut self, saque: &str) -> Vec<String> {
+            self.h.registrar("la_em_cima");
+            let mut tudo = self.ir("velha");
+            let volta = sorte_de("lizavieta", semente_da_vida(self.semente, self.vida.vida_numero)) < 0.5;
+            let revira = saque == "revirar";
+            let fatos = [("matou", true), ("revirou", revira), ("lizavieta_voltou", volta), ("lizavieta_cai", volta), ("koch", revira), ("saiu", true)];
+            for (fato, _) in fatos.iter().filter(|(_, vale)| *vale) {
+                self.h.registrar(fato);
+            }
+            // O que o jogo soma ao descer: a porta aberta, o sangue, o penhor no chão, e quem o viu.
+            self.vida.calor += 12.0 + if revira { 18.0 } else { 0.0 } + if volta { 10.0 } else { 0.0 };
+            tudo.extend(self.ir("velha"));
+            tudo
+        }
+
         /// Missões 4 a 7: do plano à febre, com as três escolhas do caminho.
         fn do_plano_a_febre(&mut self, rota: &str, saque: &str, pedra: &str) {
+            self.ate_o_portao(rota);
+            self.crime(saque);
+            self.da_pedra_a_febre(pedra);
+        }
+
+        /// Missão 4: do plano ao portão da velha.
+        fn ate_o_portao(&mut self, rota: &str) {
             self.ir("taberna");
             self.ir("siennaia");
             self.dormir();
             self.agir("stoliarny");
             self.responder("stoliarny", rota);
-            self.ir("velha");
-            self.agir("velha");
-            self.responder("velha", saque);
+            assert_eq!(self.ir("velha"), ["patio"]);
+        }
+
+        /// Missões 5 a 7, depois da cena: a pedra, o machado devolvido, a delegacia e a febre.
+        fn da_pedra_a_febre(&mut self, pedra: &str) {
             self.agir("esconderijo");
             self.responder("esconderijo", pedra);
             self.agir("stoliarny");
@@ -1101,13 +1132,13 @@ mod testes {
         // 5. O crime.
         let (consciencia, calor) = (m.vida.consciencia, m.vida.calor);
         assert_eq!(m.ir("velha"), ["patio"]);
-        assert_eq!(m.em_cena("aliona"), Some("velha"));
-        assert_eq!(m.agir("velha"), ["visita", "crime"]);
-        assert!(m.h.ocorreu("crime") && m.em_cena("aliona").is_none());
+        // Daqui em diante quem manda é a cena: o botão diante do portão não é do roteiro, e a
+        // velha espera lá em cima, não na calçada.
+        assert!(m.em_cena("aliona").is_none() && m.agir("velha").is_empty());
+        // A sorte desta vida trouxe Lizavieta de volta, e ele ainda estava lá, revirando.
+        assert_eq!(m.crime("revirar"), ["visita", "crime", "revirar", "lizavieta", "lizavieta_cai", "koch", "escada"]);
+        assert!(m.h.ocorreu("crime") && !m.h.escolhendo());
         assert!(m.vida.consciencia <= consciencia - 20.0 && m.vida.calor >= calor + 20.0, "a consciência despenca e a polícia acorda");
-        assert!(m.h.escolhendo());
-        // A sorte desta vida trouxe Lizavieta de volta.
-        assert_eq!(m.responder("velha", "revirar"), ["revirar", "saque", "lizavieta", "lizavieta_cai", "koch", "escada"]);
         assert_eq!(m.h.destino, Some(m.lugares["esconderijo"]));
         assert_eq!(m.agir("esconderijo"), ["pedra"]);
         let copeques = m.vida.copeques;
@@ -1135,7 +1166,7 @@ mod testes {
         let mut m = Mesa::nova(semente_com(false));
         m.ate_a_carta();
         m.do_plano_a_febre("ir_direto", "so_a_bolsa", "enterrar");
-        assert!(m.h.ocorreu("sem_ela") && !m.h.ocorreu("lizavieta") && !m.h.ocorreu("koch") && m.h.ocorreu("febre"));
+        assert!(!m.h.ocorreu("lizavieta") && !m.h.ocorreu("koch") && !m.h.ocorreu("revirar") && m.h.ocorreu("febre"));
     }
 
     #[test]
@@ -1292,6 +1323,70 @@ mod testes {
         m.vida.calor = 100.0;
         assert_eq!(m.ir("stoliarny"), ["preso_antes"]);
         assert!(m.fim.as_deref().is_some_and(|t| t.starts_with("PRISÃO") && t.contains("Seis meses")));
+    }
+
+    #[test]
+    fn quem_nao_faz_tem_o_seu_verao() {
+        let mut m = Mesa::nova(1);
+        m.ate_a_carta();
+        m.ate_o_portao("ir_direto");
+        m.h.registrar("la_em_cima");
+        assert_eq!(m.ir("velha"), ["visita"]);
+        let consciencia = m.vida.consciencia;
+        m.h.registrar("desistiu");
+        assert_eq!(m.ir("velha"), ["desistiu"]);
+        assert!(m.vida.consciencia > consciencia && m.h.destino == Some(m.lugares["stoliarny"]));
+        // Daí em diante não há crime nesta vida, nem que a cena dissesse outra coisa.
+        m.h.registrar("matou");
+        assert!(m.ir("velha").is_empty() && !m.h.ocorreu("crime"));
+        assert_eq!(m.agir("stoliarny"), ["verao"]);
+        assert_eq!(m.maos.last(), Some(&("machado".to_string(), false)), "o machado volta para debaixo do banco");
+        assert!(m.fim.as_deref().is_some_and(|f| f.starts_with("O VERÃO")), "{:?}", m.fim);
+    }
+
+    #[test]
+    fn a_cena_jogada_abre_ramos_que_o_livro_nao_tinha() {
+        // Lizavieta voltou, viu, e ele passou por ela: uma morte só na conta, e ela viva.
+        let mut m = Mesa::nova(semente_com(false));
+        m.ate_a_carta();
+        m.ate_o_portao("ir_volta");
+        let consciencia = m.vida.consciencia;
+        for fato in ["la_em_cima", "matou", "lizavieta_voltou", "lizavieta_viu", "saiu"] {
+            m.h.registrar(fato);
+        }
+        assert_eq!(m.ir("velha"), ["visita", "crime", "lizavieta", "lizavieta_viu", "escada"]);
+        assert_eq!(m.vida.consciencia, consciencia - 30.0);
+        m.da_pedra_a_febre("enterrar");
+        m.da_febre_ao_prazo(["dar_tudo", "p1_enfrentar", "p2_calar", "contou", "p3_perguntar"]);
+        assert!(m.h.ocorreu("promessa_velha") && !m.h.ocorreu("promessa_liz"));
+        assert_eq!(m.agir("siennaia"), ["encruzilhada"]);
+        assert_eq!(m.agir("delegacia"), ["confissao", "fim_confissao"]);
+
+        // Matou e saiu sem levar nada: não há o que esconder debaixo da pedra.
+        let mut m = Mesa::nova(semente_com(false));
+        m.ate_a_carta();
+        m.ate_o_portao("ir_volta");
+        for fato in ["la_em_cima", "matou", "saiu_sem_nada"] {
+            m.h.registrar(fato);
+        }
+        assert_eq!(m.ir("velha"), ["visita", "crime", "sem_nada", "espolio"]);
+        assert_eq!(m.h.destino, Some(m.lugares["stoliarny"]));
+        assert!(m.agir("esconderijo").is_empty());
+        assert_eq!(m.agir("stoliarny"), ["volta"]);
+
+        // A versão narrada: o livro em legendas, uma pergunta, e os mesmos fatos depois.
+        let mut m = Mesa::nova(semente_com(false));
+        m.ate_a_carta();
+        m.ate_o_portao("ir_volta");
+        m.h.registrar("narrada");
+        assert_eq!(m.ir("velha"), ["narrada"]);
+        assert!(m.h.escolhendo() && m.legendas.iter().any(|l| l.starts_with("Aliona: ")));
+        assert_eq!(m.responder("velha", "n_revirar"), ["n_revirar"]);
+        for fato in ["matou", "revirou", "koch", "saiu"] {
+            m.h.registrar(fato);
+        }
+        assert_eq!(m.ir("velha"), ["crime", "revirar", "koch", "escada"]);
+        assert!(!m.h.ocorreu("visita"));
     }
 
     #[test]

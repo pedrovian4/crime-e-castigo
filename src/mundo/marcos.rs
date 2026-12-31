@@ -11,6 +11,7 @@ use crate::{
     mundo::mapa::{Colisao, Mapa},
 };
 
+pub mod apartamento;
 mod comercio;
 
 /// Que pedaço da obra se monta. O comércio de rua separa o casco (visto de longe, uma malha
@@ -437,21 +438,17 @@ fn erguer(
         ("dussot", LOJA, |o| loja(o, &Loja { tinta: cor(0.07, 0.07, 0.08), faixa: 4, toldo: None, generos: Generos::Mesas })),
     ];
     let mut ocupados = Vec::new();
+    let mut da_velha = None;
     for (id, largura, construir) in fachadas {
         let Some(lugar) = mapa.lugar(id) else { continue };
-        let Some(dir) = (lugar.alvo - lugar.vista).try_normalize() else { continue };
-        // Se o primeiro prédio na linha do olhar fica além do alvo (um canal no meio, por
-        // exemplo), a fachada vai para a parede mais próxima do próprio alvo.
-        let perto = colisao.raio_parede(lugar.vista, dir, 80.0).filter(|p| p.distance(lugar.vista) < lugar.alvo.distance(lugar.vista) + 3.0);
-        let achada = match perto {
-            Some(perto) => colisao.parede_para(lugar.vista, perto, largura, 18.0),
-            None => colisao.parede_para(lugar.vista, lugar.alvo, largura, 45.0),
-        };
-        let perto = perto.unwrap_or(lugar.alvo);
-        let Some((centro, rumo)) = achada else {
+        let perto = fachada_perto(&mapa, &colisao, id).unwrap_or(lugar.alvo);
+        let Some((centro, rumo)) = fachada(&mapa, &colisao, id, largura) else {
             warn!("sem parede para a fachada de {id}");
             continue;
         };
+        if id == "velha" {
+            da_velha = Some((centro, rumo));
+        }
         debug!("fachada {id}: vista {:.0?} alvo {:.0?} parede {:.0?} centro {:.0?} (a {:.1} m da parede, {:.1} m do alvo)", lugar.vista, lugar.alvo, perto, centro, centro.distance(perto), centro.distance(lugar.alvo));
         ocupados.push((centro, largura));
         let mut obra = Obra::nova(&moldes, centro, rumo);
@@ -459,8 +456,29 @@ fn erguer(
         pronto(obra, &mut colisao);
     }
     drop(pronto);
+    if let Some((centro, rumo)) = da_velha {
+        apartamento::erguer(&mut commands, &mut malhas, &materiais, &mut colisao, &moldes, centro, rumo);
+    }
     commands.insert_resource(postos);
     commands.insert_resource(comercio::levantar(&mapa, &mut colisao, &moldes, &ocupados));
+}
+
+/// O primeiro prédio na linha do olhar de um lugar, se fica aquém do alvo.
+fn fachada_perto(mapa: &Mapa, colisao: &Colisao, id: &str) -> Option<Vec2> {
+    let lugar = mapa.lugar(id)?;
+    let dir = (lugar.alvo - lugar.vista).try_normalize()?;
+    colisao.raio_parede(lugar.vista, dir, 80.0).filter(|p| p.distance(lugar.vista) < lugar.alvo.distance(lugar.vista) + 3.0)
+}
+
+/// Onde vai a fachada de um lugar: o meio dela na parede e o rumo da parede. Se o primeiro
+/// prédio na linha do olhar fica além do alvo (um canal no meio, por exemplo), a fachada vai
+/// para a parede mais próxima do próprio alvo.
+fn fachada(mapa: &Mapa, colisao: &Colisao, id: &str, largura: f32) -> Option<(Vec2, Vec2)> {
+    let lugar = mapa.lugar(id)?;
+    match fachada_perto(mapa, colisao, id) {
+        Some(perto) => colisao.parede_para(lugar.vista, perto, largura, 18.0),
+        None => colisao.parede_para(lugar.vista, lugar.alvo, largura, 45.0),
+    }
 }
 
 /// Meia esfera um pouco apontada, de raio `raio` na base e `altura` de flecha.

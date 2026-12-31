@@ -132,7 +132,7 @@ impl Golpe {
     pub const fn ponta(self) -> (f32, f32) {
         match self {
             Golpe::Objeto => (0.08, 0.10),
-            Golpe::Machado => (0.12, 0.42),
+            Golpe::Machado => (0.15, 0.42),
             _ => (0.06, 0.0),
         }
     }
@@ -160,7 +160,8 @@ pub fn trajeto(golpe: Golpe, t: f32) -> Vec3 {
         Golpe::Empurrao => (Vec3::new(0.17, -0.22, 0.20), Vec3::new(0.17, -0.20, tempos.alcance - 0.18)),
         // O que pesa sobe e desce: a ponta vai além da mão.
         Golpe::Objeto => (Vec3::new(0.26, 0.12, 0.14), Vec3::new(0.06, -0.20, tempos.alcance - 0.28)),
-        Golpe::Machado => (Vec3::new(0.26, 0.16, 0.20), Vec3::new(0.06, -0.30, tempos.alcance - 0.68)),
+        // O machado desce até o peito de quem é alto: gente baixa não fica por baixo do arco.
+        Golpe::Machado => (Vec3::new(0.26, 0.16, 0.20), Vec3::new(0.06, -0.50, tempos.alcance - 0.68)),
     };
     let suave = |x: f32| {
         let x = x.clamp(0.0, 1.0);
@@ -583,6 +584,13 @@ pub struct Briga {
     pub abalo: f32,
     /// Quem o jogador segura pelo casaco.
     pub agarra: Option<Entity>,
+    /// Gente de cena, fora da multidão, que o golpe também encontra: o nome e o vulto. Quem
+    /// dirige a cena escreve a cada quadro.
+    pub figurantes: Vec<(&'static str, Vulto)>,
+    /// Os figurantes que o golpe encontrou: quem, com quê, onde. Quem dirige a cena recolhe.
+    pub atingidos: Vec<(&'static str, Golpe, Onde)>,
+    /// A portas fechadas: erguer o machado não assusta a rua do outro lado da parede.
+    pub a_portas_fechadas: bool,
     sorte: Sorte,
 }
 
@@ -606,6 +614,9 @@ impl Default for Briga {
             seguro_ate: 0.0,
             abalo: 0.0,
             agarra: None,
+            figurantes: Vec::new(),
+            atingidos: Vec::new(),
+            a_portas_fechadas: false,
             sorte: Sorte::nova(1865),
         }
     }
@@ -750,7 +761,7 @@ fn golpear(
         briga.curso = Some(Curso { golpe, mao, varrido: 0.0, resolvido: false, decidido: false, recusa, custou: false });
         maos.gesticular(Gesto::Bate(golpe, mao), agora);
         recados.notas.write(crate::diario::Nota::Agiu(if golpe == Golpe::Machado { "golpeou" } else { "bateu" }));
-        if golpe == Golpe::Machado {
+        if golpe == Golpe::Machado && !briga.a_portas_fechadas {
             // Erguer já basta: quem vê se cala, recua, corre.
             recados.sustos.write(Susto { em: camera.translation, raio: 14.0 });
         }
@@ -798,24 +809,36 @@ fn golpear(
             // A ponta do golpe no mundo, pela mesma curva que move a mão.
             let lado = if curso.mao == 1 { 1.0 } else { -1.0 };
             let (raio, haste) = curso.golpe.ponta();
-            let ponto = |t: f32| {
+            let ponto_em = |t: f32, parte: f32| {
                 let p = trajeto(curso.golpe, t);
-                camera.translation + camera.right() * (lado * p.x) + camera.up() * p.y + camera.forward() * (p.z + haste)
+                camera.translation + camera.right() * (lado * p.x) + camera.up() * p.y + camera.forward() * (p.z + haste * parte)
             };
+            let ponto = |t: f32| ponto_em(t, 1.0);
+            // Coisa de cabo comprido pega com o ferro e com o cabo: quem está colado não escapa por dentro.
+            let partes: &[f32] = if haste > 0.3 { &[1.0, 0.6, 0.2] } else { &[1.0] };
             // Varre o contato inteiro, do ponto em que parou até onde o golpe está: o quadro
             // lento não pula pedaço, e o que cai depois do contato ainda fecha o caminho.
             let fim_do_contato = tempos.preparo + tempos.contato;
             let (de_t, ate_t) = (curso.varrido.max(tempos.preparo), t.min(fim_do_contato));
             if segue && !curso.resolvido && ate_t > de_t {
-                let (de, ponta) = (ponto(de_t), ponto(ate_t));
+                let ponta = ponto(ate_t);
+                let chegou = ate_t >= fim_do_contato;
+                let toca = |vulto: Vulto| partes.iter().find_map(|parte| vulto.tocado(ponto_em(de_t, *parte), ponto_em(ate_t, *parte), raio, chegou));
                 curso.varrido = ate_t;
                 let tocado = gente
                     .iter_mut()
                     .filter(|(_, p, _)| !p.recolhido && p.tombado <= agora)
                     .filter(|(.., t)| t.translation.xz().distance_squared(aqui) < 9.0)
-                    .filter_map(|(e, p, t)| Vulto { pes: t.translation, altura: 1.72 * p.porte }.tocado(de, ponta, raio, ate_t >= fim_do_contato).map(|onde| (e, p, t, onde)))
+                    .filter_map(|(e, p, t)| toca(Vulto { pes: t.translation, altura: 1.72 * p.porte }).map(|onde| (e, p, t, onde)))
                     .min_by(|a, b| a.2.translation.distance_squared(ponta).total_cmp(&b.2.translation.distance_squared(ponta)));
-                if let Some((quem, mut p, lugar, onde)) = tocado {
+                let figurante = briga.figurantes.iter().find_map(|(nome, vulto)| toca(*vulto).map(|onde| (*nome, onde)));
+                if let Some((nome, onde)) = figurante.filter(|_| tocado.is_none()) {
+                    // Quem dirige a cena decide o que isto quer dizer; aqui só o tranco na mão.
+                    curso.resolvido = true;
+                    briga.atingidos.push((nome, curso.golpe, onde));
+                    recados.impactos.write(Impacto::novo(Contato::Pancada, Vec3::NEG_Z, curso.golpe.peso().min(1.0)).com_pausa());
+                    recados.sons.write(Som::aqui("baque", 0.8));
+                } else if let Some((quem, mut p, lugar, onde)) = tocado {
                     curso.resolvido = true;
                     acertar(briga, &tabela, &mut vida, &mut historia, &mut maos, &mut recados, agora, aqui, frente, curso.golpe, onde, quem, &mut p, lugar, jogador.ofegante());
                 } else if ate_t >= fim_do_contato && colisao.raio_parede(aqui, frente, tempos.alcance - 0.1).is_some() && curso.golpe != Golpe::Machado {
@@ -832,7 +855,7 @@ fn golpear(
                 curso.resolvido = true;
                 briga.eu.errar(curso.golpe);
                 let perto = gente.iter().map(|(_, _, t)| t.translation.xz() - aqui).min_by(|a, b| a.length().total_cmp(&b.length()));
-                debug!("{:?} no vazio; o mais perto em {:.2?}, olhando para {frente:.2}", curso.golpe, perto);
+                debug!("{:?} no vazio; o mais perto em {:.2?}, olhando para {frente:.2}; figurantes {:.2?}, olhos {:.2}", curso.golpe, perto, briga.figurantes.iter().map(|(n, v)| (*n, v.pes - camera.translation, v.altura)).collect::<Vec<_>>(), camera.translation);
             }
         }
         if segue {

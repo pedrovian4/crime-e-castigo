@@ -257,116 +257,152 @@
     ),
 
     // ───────────────────────── 5. O crime ─────────────────────────
+    // A cena é jogada no apartamento (src/jogo/crime.rs), que devolve fatos: la_em_cima, matou,
+    // desistiu, revirou, lizavieta_voltou, lizavieta_cai, lizavieta_viu, koch, saiu e
+    // saiu_sem_nada. Depois do golpe o jogo se cala: nenhuma legenda até a rua. O que a
+    // polícia vai saber vem das provas deixadas (src/jogo/provas.rs), não de um número daqui.
     (
         id: "patio",
         quando: Area(em: "velha", raio: 14.0),
         requer: ["caminho"],
         acoes: [
-            Elenco(quem: "aliona", em: "velha"),
-            Pensar("Uma carroça de feno entrou no pátio bem na minha frente e me escondeu de todos. Subi."),
-            Pensar("No segundo andar, dois pintores trabalhavam num apartamento vazio, de porta aberta. Não olharam."),
-            Objetivo("O crime: toque a campainha"),
+            Pensar("Uma carroça de feno entrou no pátio bem na minha frente e me escondeu de todos."),
+            Objetivo("O crime: suba ao quarto andar"),
         ],
     ),
     (
         id: "visita",
-        quando: Interagir(em: "velha", raio: 9.0, dica: "Tocar a campainha"),
+        quando: Fato("la_em_cima"),
         requer: ["patio"],
+        acoes: [Pensar("No segundo andar, dois pintores trabalhavam num apartamento vazio, de porta aberta. Não olharam.")],
+    ),
+    // A versão só narrada (opção de acessibilidade): o livro em legendas e uma pergunta.
+    (
+        id: "narrada",
+        quando: Fato("narrada"),
+        requer: ["patio"],
+        impede: ["visita"],
         acoes: [
             Som("sineta"),
+            Pensar("Subi. No segundo andar, dois pintores trabalhavam num apartamento vazio. Não olharam."),
             Pensar("Toquei três vezes. Ela estava atrás da porta, eu ouvia a respiração. A tranca correu."),
             Dizer("Aliona", "O que o senhor quer? Quem é? Por que está tão pálido?"),
             Pensar("\"Um penhor. A cigarreira de prata que prometi.\" Ela pegou o embrulho e foi para a janela brigar com o barbante."),
             Pensar("Tirei o machado do laço. Minhas mãos não tinham força nenhuma."),
-        ],
-    ),
-    (
-        id: "crime",
-        quando: Lido("visita"),
-        acoes: [
             Som("baque"),
-            Sair("aliona"),
-            Consciencia(-24.0),
-            Calor(20.0),
             Pensar("Desci o machado quase sem querer, com o lado cego. Depois outra vez. Ela caiu sem um grito."),
             Escolha(
                 titulo: "As chaves estão no bolso direito dela. O tempo corre.",
                 opcoes: [
-                    ("Pegar a bolsa que ela traz ao pescoço e sair já", "so_a_bolsa"),
-                    ("Abrir a cômoda do quarto com as chaves", "revirar"),
+                    ("Pegar a bolsa que ela traz ao pescoço e sair já", "n_bolsa"),
+                    ("Abrir a cômoda do quarto com as chaves", "n_revirar"),
                 ],
             ),
         ],
     ),
     (
-        id: "so_a_bolsa",
-        quando: Fato("so_a_bolsa"),
-        acoes: [Pensar("Cortei o cordão. Uma bolsinha de camurça, cheia até a boca, e duas cruzes. Não quis ver mais nada.")],
+        id: "n_bolsa",
+        quando: Fato("n_bolsa"),
+        acoes: [Calor(4.0)],
     ),
+    (
+        id: "n_revirar",
+        quando: Fato("n_revirar"),
+        acoes: [Calor(12.0)],
+    ),
+    (
+        id: "crime",
+        quando: Fato("matou"),
+        algum: ["visita", "narrada"],
+        impede: ["desistiu"],
+        acoes: [
+            Consciencia(-24.0),
+            Calor(8.0),
+        ],
+    ),
+    // Poder não fazer. A vida sem crime é curta e tem o seu fim.
+    (
+        id: "desistiu",
+        quando: Fato("desistiu"),
+        requer: ["visita"],
+        impede: ["crime"],
+        acoes: [
+            Consciencia(8.0),
+            Pensar("Desci os quatro andares sem ver os degraus. O machado continuava no laço, frio contra as costelas."),
+            Pensar("Não fiz. Meu Deus, não fiz. E a ideia desceu a escada comigo."),
+            Destino("stoliarny"),
+            Objetivo("Sem crime: devolva o machado ao cubículo do zelador"),
+        ],
+    ),
+    (
+        id: "verao",
+        quando: Interagir(em: "stoliarny", raio: 9.0, dica: "Devolver o machado"),
+        requer: ["desistiu"],
+        acoes: [
+            Som("porta"),
+            Tirar("machado"),
+            Pensar("Pus o machado debaixo do banco, entre as duas achas. O zelador nem tinha voltado."),
+            Fim("O VERÃO\n\nNão houve crime. A velha do penhor continuou emprestando a juros, e Lizavieta, remendando roupa alheia.\nEle passou julho devendo o quarto, dando uma lição ou outra, comendo quando havia.\nEm setembro voltou à universidade com um casaco do Razumíkhin.\nA ideia não foi embora. Ficou onde estava, inteira, à espera de um dia pior."),
+        ],
+    ),
+    // O que ele fez lá dentro, e quem apareceu. Quem abre o jogo adiante (`--capitulo`) parte
+    // do crime mais limpo: nada disto aconteceu, a não ser que o capítulo dependa.
     (
         id: "revirar",
-        quando: Fato("revirar"),
-        acoes: [
-            Calor(8.0),
-            Consciencia(-4.0),
-            Pensar("As chaves tilintavam e não entravam. Debaixo da cama, um baú: relógios, pulseiras, brincos embrulhados em jornal. Enchi os bolsos sem escolher."),
-        ],
+        quando: Fato("revirou"),
+        requer: ["crime"],
+        avulso: true,
+        acoes: [Consciencia(-4.0)],
     ),
-    (
-        id: "saque",
-        quando: Inicio,
-        algum: ["so_a_bolsa", "revirar"],
-        acoes: [Pensar("Sangue nas mãos, no cabo, na barra da calça. Lavei o machado no balde da cozinha, com um resto de sabão.")],
-    ),
-    // A sorte desta vida: Lizavieta volta mais cedo, ou não volta.
+    // A sorte desta vida marca a hora em que Lizavieta volta; estar lá ainda é com ele.
     (
         id: "lizavieta",
-        quando: Lido("saque"),
-        se: [Sorte(0.5)],
-        acoes: [
-            Elenco(quem: "lizavieta", em: "velha"),
-            Pensar("Passos na sala. Lizavieta estava parada no meio do cômodo, com uma trouxa nos braços, olhando a irmã no chão."),
-            Pensar("Não gritou. Só ergueu a mão aberta, devagar, como criança com medo. A porta tinha ficado destrancada o tempo todo."),
-        ],
+        quando: Fato("lizavieta_voltou"),
+        requer: ["crime"],
+        avulso: true,
+        acoes: [Consciencia(-2.0)],
     ),
     (
         id: "lizavieta_cai",
-        quando: Lido("lizavieta"),
-        acoes: [
-            Som("baque"),
-            Sair("lizavieta"),
-            Consciencia(-14.0),
-            Calor(10.0),
-            Pensar("Ela nem levantou os braços para se defender. Isto não estava em conta nenhuma."),
-        ],
+        quando: Fato("lizavieta_cai"),
+        requer: ["lizavieta"],
+        avulso: true,
+        acoes: [Consciencia(-12.0)],
     ),
     (
-        id: "sem_ela",
-        quando: Lido("saque"),
-        impede: ["lizavieta"],
-        acoes: [Pensar("Ninguém mais no apartamento. E a porta, reparei só agora, tinha ficado destrancada o tempo todo.")],
+        id: "lizavieta_viu",
+        quando: Fato("lizavieta_viu"),
+        requer: ["lizavieta"],
+        impede: ["lizavieta_cai"],
+        avulso: true,
+        acoes: [Consciencia(-4.0)],
     ),
     (
         id: "koch",
-        quando: Inicio,
-        requer: ["revirar"],
-        algum: ["sem_ela", "lizavieta_cai"],
-        acoes: [
-            Som("sineta"),
-            Calor(10.0),
-            Pensar("A campainha. Do lado de fora, alguém sacudiu a porta com força."),
-            Dizer("Koch", "Dormem ou morreram? A tranca está passada por dentro, olhe. Tem gente aí! Vou chamar o zelador."),
-            Pensar("Fiquei colado à porta, de machado erguido, sem respirar, até os passos descerem."),
-        ],
+        quando: Fato("koch"),
+        requer: ["crime"],
+        avulso: true,
+        acoes: [],
     ),
     (
         id: "escada",
-        quando: Inicio,
-        algum: ["sem_ela", "lizavieta_cai"],
+        quando: Fato("saiu"),
+        requer: ["crime"],
         acoes: [
-            Pensar("No segundo andar, os pintores tinham largado o apartamento aberto. Escondi-me atrás da porta enquanto subiam aos gritos. Depois, a rua."),
+            Pensar("A rua. Gente, carroças, o calor da tarde. Ninguém olhou para mim."),
             Destino("esconderijo"),
             Objetivo("A fuga: esconda tudo debaixo da pedra, no pátio da Avenida Vozniessiénski"),
+        ],
+    ),
+    (
+        id: "sem_nada",
+        quando: Fato("saiu_sem_nada"),
+        requer: ["crime"],
+        impede: ["escada"],
+        acoes: [
+            Consciencia(-4.0),
+            Pensar("A rua. Gente, carroças, o calor da tarde. E os bolsos vazios: não levei nada, nem a bolsa."),
+            Pensar("Então foi para quê?"),
         ],
     ),
     (
@@ -405,7 +441,7 @@
     (
         id: "espolio",
         quando: Inicio,
-        algum: ["enterrar", "ficar"],
+        algum: ["enterrar", "ficar", "sem_nada"],
         acoes: [
             Destino("stoliarny"),
             Objetivo("A fuga: devolva o machado ao cubículo do zelador"),
@@ -725,7 +761,7 @@
     (
         id: "promessa_velha",
         quando: Lido("lazaro"),
-        impede: ["lizavieta"],
+        impede: ["lizavieta_cai"],
         acoes: [
             Dizer("Sônia", "Ela chora a irmã e reza por quem fez aquilo. Lizavieta é assim."),
             Pensar("\"Amanhã eu venho dizer a você quem matou a velha.\""),
@@ -1039,7 +1075,7 @@
     (
         id: "fim_confissao",
         quando: Lido("confissao"),
-        impede: ["lizavieta"],
+        impede: ["lizavieta_cai"],
         acoes: [Fim("CONFISSÃO\n\nSeis anos de trabalhos forçados na Sibéria. O tribunal pesou a confissão espontânea e a doença.\nSônia foi atrás do comboio. Lizavieta, que naquela noite não voltou a tempo, manda dizer que reza por ele.\nFaltam cinco anos. Ele começou a contar.")],
     ),
     (

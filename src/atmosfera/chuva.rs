@@ -92,12 +92,13 @@ pub fn queda(clima: &Clima) -> Vec3 {
 
 fn chover(
     clima: Res<Clima>,
+    atmosfera: Res<crate::atmosfera::luz::Atmosfera>,
     fundo: Res<ClearColor>,
     aguaceiro: Single<(&MeshMaterial3d<Chuvisco>, &mut Visibility), With<Aguaceiro>>,
     mut materiais: ResMut<Assets<Chuvisco>>,
 ) {
     let (material, mut visivel) = aguaceiro.into_inner();
-    let chove = clima.ar.chuva > 0.01;
+    let chove = clima.ar.chuva > 0.01 && atmosfera.dentro < 0.5;
     visivel.set_if_neq(if chove { Visibility::Visible } else { Visibility::Hidden });
     if !chove {
         return;

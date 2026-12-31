@@ -1,0 +1,94 @@
+// A cena do crime (src/jogo/crime.rs). Os textos são adaptações próprias, não a tradução publicada.
+//
+// `falas`: o que se ouve lá dentro, por chave. Havendo mais de uma, a cena sorteia.
+// `narrada`: o que a versão só narrada conta em legendas, na ordem do livro. A jogada não usa:
+// depois do golpe o jogo se cala até a rua.
+(
+    falas: {
+        "abre": [
+            "O que o senhor quer? Quem é? Por que está tão pálido?",
+            "Outra vez o senhor? O que quer agora?",
+        ],
+        "penhor": [
+            "Uma cigarreira? De prata? Deixe ver. Mas o que foi que amarraram aqui!",
+        ],
+        "barbante": [
+            "Quanto nó, Santo Deus...",
+            "Não desata. Parece cobre, pelo peso...",
+        ],
+        "virou": [
+            "Mas isto é uma tábua! O senhor veio rir de mim?",
+        ],
+        "fora": [
+            "Fora daqui! Fora, ou chamo o zelador!",
+        ],
+        "fecha": [
+            "Não tenho o dia inteiro. Volte quando souber o que quer.",
+        ],
+        "machado": [
+            "O que é isso na sua mão? Acudam! Socorro!",
+        ],
+        "socorro": [
+            "Socorro! Acudam! Estão me matando!",
+        ],
+        "chama": [
+            "Aliona Ivánovna? Sou eu. A tranca está passada... Volto depois.",
+        ],
+        "grita": [
+            "Ai! Meu Deus! Acudam!",
+        ],
+        "bate": [
+            "Ei! Aliona Ivánovna, velha bruxa! Lizavieta Ivánovna, formosura sem par! Abram!",
+        ],
+        "tranca": [
+            "Dormem ou morreram? A tranca está passada por dentro, olhe. Tem gente aí!",
+        ],
+        "puxa": [
+            "A porta cede e volta... Tem alguém segurando do outro lado!",
+        ],
+        "zelador": [
+            "Isto não está direito. Vou chamar o zelador.",
+        ],
+        "desce": [
+            "Não saia daí! Eu já volto com ele!",
+        ],
+        "viu": [
+            "Ei! Quem é o senhor? Pega! Pega!",
+        ],
+        "sobem": [
+            "Depressa! É no quarto andar!",
+        ],
+        "patamar": [
+            "A porta! Aliona Ivánovna! Meu Deus do céu...",
+        ],
+        "pega": [
+            "Ali, na escada! Segurem esse homem!",
+        ],
+    },
+    narrada: {
+        "bolsa": [
+            "Cortei o cordão. Uma bolsinha de camurça, cheia até a boca, e duas cruzes. Não quis ver mais nada.",
+            "Sangue nas mãos, no cabo, na barra da calça. Lavei o machado no balde da cozinha, com um resto de sabão.",
+        ],
+        "revirar": [
+            "As chaves tilintavam e não entravam. Debaixo da cama, um baú: relógios, pulseiras, brincos embrulhados em jornal. Enchi os bolsos sem escolher.",
+            "Sangue nas mãos, no cabo, na barra da calça. Lavei o machado no balde da cozinha, com um resto de sabão.",
+        ],
+        "lizavieta": [
+            "Passos na sala. Lizavieta estava parada no meio do cômodo, com uma trouxa nos braços, olhando a irmã no chão.",
+            "Não gritou. Só ergueu a mão aberta, devagar, como criança com medo. A porta tinha ficado destrancada o tempo todo.",
+            "Ela nem levantou os braços para se defender. Isto não estava em conta nenhuma.",
+        ],
+        "sem_ela": [
+            "Ninguém mais no apartamento. E a porta, reparei só agora, tinha ficado destrancada o tempo todo.",
+        ],
+        "koch": [
+            "A campainha. Do lado de fora, alguém sacudiu a porta com força.",
+            "Koch: Dormem ou morreram? A tranca está passada por dentro, olhe. Tem gente aí! Vou chamar o zelador.",
+            "Fiquei colado à porta, de machado erguido, sem respirar, até os passos descerem.",
+        ],
+        "saida": [
+            "No segundo andar, os pintores tinham largado o apartamento aberto. Escondi-me atrás da porta enquanto subiam aos gritos.",
+        ],
+    },
+)

@@ -39,6 +39,8 @@ pub struct Opcoes {
     pub bolsos: bool,
     /// Um losango pequeno sobre o destino, com a distância em passos.
     pub marcador: bool,
+    /// A cena do crime contada em legendas, sem ser jogada.
+    pub crime_narrado: bool,
 }
 
 impl Default for Opcoes {
@@ -61,6 +63,7 @@ impl Default for Opcoes {
             correr_alterna: false,
             bolsos: false,
             marcador: true,
+            crime_narrado: false,
         }
     }
 }
@@ -81,7 +84,7 @@ fn liga(v: bool) -> String {
 }
 
 impl Opcoes {
-    pub const LINHAS: [Linha; 17] = [
+    pub const LINHAS: [Linha; 18] = [
         Linha { nome: "Volume geral", valor: |o| pct(o.volume), mudar: |o, d| o.volume += 0.1 * d },
         Linha { nome: "Música", valor: |o| pct(o.musica), mudar: |o, d| o.musica += 0.1 * d },
         Linha { nome: "Vozes", valor: |o| pct(o.vozes), mudar: |o, d| o.vozes += 0.1 * d },
@@ -99,6 +102,7 @@ impl Opcoes {
         Linha { nome: "Correr com um toque", valor: |o| liga(o.correr_alterna), mudar: |o, _| o.correr_alterna = !o.correr_alterna },
         Linha { nome: "Bolsos sempre escritos", valor: |o| liga(o.bolsos), mudar: |o, _| o.bolsos = !o.bolsos },
         Linha { nome: "Marcador sobre o destino", valor: |o| liga(o.marcador), mudar: |o, _| o.marcador = !o.marcador },
+        Linha { nome: "Cena do crime só narrada", valor: |o| liga(o.crime_narrado), mudar: |o, _| o.crime_narrado = !o.crime_narrado },
     ];
 
     /// Traz cada valor de volta para a sua faixa.
@@ -152,6 +156,7 @@ pub fn plugin(app: &mut App) {
     };
     let mut opcoes = caminho.as_deref().map(Opcoes::ler).unwrap_or_default();
     opcoes.bolsos |= config.bolsos;
+    opcoes.crime_narrado |= config.narrada;
     app.insert_resource(opcoes).insert_resource(ArquivoDeOpcoes(caminho)).add_systems(Update, aplicar);
 }
 

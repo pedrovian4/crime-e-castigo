@@ -519,6 +519,19 @@ impl Colisao {
         }
     }
 
+    /// Uma porta: barra como parede enquanto fechada. Devolve o número dela, para [`Colisao::abrir`].
+    pub fn porta(&mut self, a: Vec2, b: Vec2) -> u32 {
+        self.segmento(a, b, f32::INFINITY);
+        self.segmentos.len() as u32 - 1
+    }
+
+    /// Abre ou fecha uma porta criada por [`Colisao::porta`].
+    pub fn abrir(&mut self, porta: u32, aberta: bool) {
+        if let Some(topo) = self.topos.get_mut(porta as usize) {
+            *topo = if aberta { 0.0 } else { f32::INFINITY };
+        }
+    }
+
     fn segmento(&mut self, a: Vec2, b: Vec2, topo: f32) {
         let i = self.segmentos.len() as u32;
         self.segmentos.push([a, b]);
